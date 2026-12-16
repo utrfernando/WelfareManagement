@@ -34,12 +34,42 @@ export function IncomeExpenseLine({ data }: { data: { label: string; income: num
   )
 }
 
+/** Split a long label into at most two lines of about `max` characters; the rest becomes "…". */
+export function wrapLabel(text: string, max: number): string[] {
+  const words = String(text).split(/\s+/).filter(Boolean)
+  const lines: string[] = []
+  let cur = ''
+  for (const w of words) {
+    if (!cur) cur = w
+    else if ((cur + ' ' + w).length <= max) cur += ' ' + w
+    else { lines.push(cur); cur = w }
+  }
+  if (cur) lines.push(cur)
+  const out = lines.slice(0, 2).map((l) => (l.length > max ? l.slice(0, max - 1) + '…' : l))
+  if (lines.length > 2) out[1] = (out[1].length >= max ? out[1].slice(0, max - 1) : out[1]) + '…'
+  return out
+}
+
+/* X-axis tick that wraps the label to fit the space each group of bars gets */
+function WrappedTick({ x, y, payload, width }: { x?: number; y?: number; payload?: { value: string }; width: number }) {
+  const max = Math.max(6, Math.floor(width / 6.2))
+  const lines = wrapLabel(payload?.value ?? '', max)
+  return (
+    <text x={x} y={y} dy={12} textAnchor="middle" fontSize={11} fontWeight={500} fill={MUTED}>
+      <title>{payload?.value}</title>
+      {lines.map((l, i) => <tspan key={i} x={x} dy={i === 0 ? 12 : 14}>{l}</tspan>)}
+    </text>
+  )
+}
+
 export function GroupedBars({ data, bars, height = 280 }: { data: Record<string, string | number>[]; bars: { key: string; name: string; color: string }[]; height?: number }) {
   return (
     <ResponsiveContainer width="100%" height={height}>
       <BarChart data={data} margin={{ left: 0, right: 8, top: 8 }} barGap={4}>
         {grid}
-        <XAxis dataKey="label" {...axis} interval={0} angle={data.length > 5 ? -20 : 0} textAnchor={data.length > 5 ? 'end' : 'middle'} height={data.length > 5 ? 60 : 30} />
+        <XAxis dataKey="label" axisLine={false} tickLine={false} interval={0} height={44}
+          tick={(p: { x?: number; y?: number; payload?: { value: string }; width?: number; visibleTicksCount?: number }) =>
+            <WrappedTick x={p.x} y={p.y} payload={p.payload} width={(p.width ?? 600) / Math.max(1, p.visibleTicksCount ?? data.length) - 8} />} />
         <YAxis tickFormatter={moneyShort} {...axis} width={64} />
         <Tooltip {...tip} /><Legend {...legend} />
         {bars.map((b) => <Bar key={b.key} dataKey={b.key} name={b.name} fill={b.color} radius={[8, 8, 8, 8]} maxBarSize={22} />)}
