@@ -138,7 +138,7 @@ function TermDialog({ term, onClose }: { term: Term | null; onClose: () => void 
     <Dialog open onOpenChange={(o) => !o && onClose()} title={term ? 'Edit committee term' : 'New committee term'}
       footer={<><Button variant="outline" onClick={onClose}>Cancel</Button><Button form="term-form" loading={save.isPending}>Save</Button></>}>
       <form id="term-form" className="space-y-3" onSubmit={(e) => { e.preventDefault(); save.mutate(Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>) }}>
-        {!term && <PropertyField value={propertyId} onChange={setPropertyId} label="Committee of" hint="Choose All Properties for the group welfare committee" />}
+        {!term && <PropertyField value={propertyId} onChange={setPropertyId} label="Committee of" />}
         <Field label="Name" required><Input name="name" defaultValue={term?.name ?? `Welfare Committee ${y}/${String(y + 1).slice(2)}`} required /></Field>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Start date" required><Input type="date" name="start" defaultValue={term?.start_date} required /></Field>

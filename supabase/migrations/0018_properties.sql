@@ -28,7 +28,7 @@ create table if not exists public.properties (
 create unique index if not exists properties_one_group on public.properties ((true)) where kind = 'group';
 create unique index if not exists properties_one_ho on public.properties ((true)) where kind = 'head_office';
 insert into public.properties (code, name, kind, sort_order) values
-  ('GRP', 'All Properties', 'group', 0), ('HO', 'Head Office', 'head_office', 1),
+  ('HO', 'Head Office', 'head_office', 1),
   ('ULA', 'Uga Ulagalla', 'property', 2), ('JB', 'Jungle Beach', 'property', 3), ('BAY', 'The Bay', 'property', 4),
   ('CHENA', 'Chena Huts', 'property', 5), ('RIVA', 'Uga Riva', 'property', 6), ('HALL', 'Uga Halloowella', 'property', 7),
   ('PRAVA', 'Uga Prava', 'property', 8), ('GHIRI', 'Uga Ghiri', 'property', 9)

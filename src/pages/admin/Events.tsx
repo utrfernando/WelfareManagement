@@ -111,7 +111,7 @@ export function EventDialog({ ev, onClose, defaultKind }: { ev?: EventRow; onClo
         save.mutate(f)
       }}>
         <Field label="Event name" required className="sm:col-span-2"><Input name="name" defaultValue={ev?.name} required minLength={3} /></Field>
-        <div className="sm:col-span-2"><PropertyField value={propertyId} onChange={setPropertyId} label="Organised by" hint="Choose All Properties for group-wide events that every property can see" /></div>
+        <div className="sm:col-span-2"><PropertyField value={propertyId} onChange={setPropertyId} label="Organised by" /></div>
         <Field label="Event category" required>
           {cats.isLoading ? <Input disabled /> : <Select name="category_id" defaultValue={defaultCat} required>{allowedCats.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select>}
         </Field>

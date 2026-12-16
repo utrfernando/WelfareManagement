@@ -25,7 +25,7 @@ export default function Properties() {
   })
   return (
     <div className="space-y-6">
-      <PageHeader title="Properties" description="Each property runs its own welfare committee, members, events and money. All Properties is the group welfare covering Head Office and every property."
+      <PageHeader title="Properties" description="Each property runs its own welfare committee, members, events and money. People who can see all properties also get combined totals."
         actions={<Button onClick={() => setEdit('new')}><Plus />Add property</Button>} />
       <Notice>People see only their own property. To let someone see every property (with combined totals), open their account under Users and tick “Can see all properties”.</Notice>
       {list.isLoading ? <LoadingBlock /> : (

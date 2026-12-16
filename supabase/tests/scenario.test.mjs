@@ -371,10 +371,11 @@ await step('audit log records actions and cannot be altered', async () => {
 // --- properties: each property runs its own welfare -------------------------------
 // (after the transfer above, T is the Super Admin and SA is an administrator at Head Office)
 const prop = async (code) => (await db.query(`select id from properties where code = $1`, [code])).rows[0].id
-const HO = await prop('HO'), RIVA = await prop('RIVA'), GRP = await prop('GRP')
+const HO = await prop('HO'), RIVA = await prop('RIVA')
 let R, rivaExpense
 await step('properties exist and everything recorded so far belongs to Head Office', async () => {
-  assert.equal(Number((await db.query(`select count(*) from properties`)).rows[0].count), 10)
+  assert.equal(Number((await db.query(`select count(*) from properties`)).rows[0].count), 9)
+  assert.equal(Number((await db.query(`select count(*) from properties where kind = 'group'`)).rows[0].count), 0)
   for (const t of ['welfare_members', 'events', 'income_transactions', 'expense_transactions', 'committee_terms']) {
     assert.equal(Number((await db.query(`select count(*) from ${t} where property_id <> $1`, [HO])).rows[0].count), 0, t)
   }
@@ -415,12 +416,11 @@ await step('each property has its own active committee', async () => {
   assert.equal(await one(T, `select status from committee_terms where id = $1`, [rivaTerm]), 'active')
   assert.equal(Number(await one(SA, `select count(*) from committee_terms where id = $1`, [rivaTerm])), 0)
 })
-await step('All Properties events are visible everywhere; property events stay local', async () => {
+await step('property events stay with their own property', async () => {
   const copy = async (name, p) => (await db.query(`insert into events (name, category_id, start_date, end_date, property_id)
     select $1, category_id, start_date, end_date, $2 from events where id = $3 returning id`, [name, p, awurudu])).rows[0].id
-  const group = await copy('UGA Group Sports Day', GRP), riva = await copy('Riva Beach Cleanup', RIVA)
-  assert.equal(await one(SA, `select has_event_permission($1,'view')`, [group]), true)
-  assert.equal(await one(SA, `select has_event_permission($1,'manage')`, [group]), false)
+  const riva = await copy('Riva Beach Cleanup', RIVA)
+  assert.equal(await one(R, `select has_event_permission($1,'view')`, [riva]), true)
   assert.equal(await one(SA, `select has_event_permission($1,'view')`, [riva]), false)
   assert.equal((await one(null, `select property from public_events where id = $1`, [riva])) ?? 'not public', 'not public')
 })
@@ -428,7 +428,7 @@ await step('only the Super Admin grants access to all properties', async () => {
   await rejects(as(SA, `select admin_set_user_property($1,$2,true)`, [R, RIVA]))
   await as(T, `select admin_set_user_property($1,$2,true)`, [SA, HO])
   assert.equal(Number(await one(SA, `select count(*) from expense_transactions where id = $1`, [rivaExpense])), 1)
-  const acc = await one(SA, `select my_access()`); assert.equal(acc.properties.length, 10, JSON.stringify(acc.properties.map(p=>p.code)))
+  const acc = await one(SA, `select my_access()`); assert.equal(acc.properties.length, 9, JSON.stringify(acc.properties.map(p=>p.code)))
 })
 
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`)

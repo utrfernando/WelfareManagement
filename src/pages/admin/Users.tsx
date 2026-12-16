@@ -170,7 +170,7 @@ export function UserDialog({ user, roles, onClose, onCreated }: { user: UserRow 
           <Checkbox label="Ask them to choose their own password when they first sign in (recommended)" checked={mustChange} onChange={(e) => setMustChange(e.target.checked)} /></div>}
         <Field label="Contact number"><Input name="contact" defaultValue={user?.contact_number ?? ''} /></Field>
         <PropertyField value={propertyId} onChange={setPropertyId} hint="They see and work on this property's welfare" />
-        {isSuperAdmin && <div className="flex items-end pb-2"><Checkbox label="Can see all properties (group-wide view and combined totals)" checked={allProps} onChange={(e) => setAllProps(e.target.checked)} /></div>}
+        {isSuperAdmin && <div className="flex items-end pb-2"><Checkbox label="Can see all properties (each one and combined totals)" checked={allProps} onChange={(e) => setAllProps(e.target.checked)} /></div>}
         <Field label="System role" required hint={isSuperAdmin ? undefined : 'Only the Super Admin can create administrators'}>
           <Select name="role" defaultValue={user?.system_role_id ?? assignable.find((r) => r.key === 'staff')?.id} required>
             {assignable.map((r) => <option key={r.id} value={r.id}>{r.name}{r.level === 2 ? ' (admin)' : ''}</option>)}
