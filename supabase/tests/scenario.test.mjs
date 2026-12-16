@@ -368,4 +368,67 @@ await step('audit log records actions and cannot be altered', async () => {
   await rejects(db.query(`update audit_logs set summary = 'x'`))
 })
 
+// --- properties: each property runs its own welfare -------------------------------
+// (after the transfer above, T is the Super Admin and SA is an administrator at Head Office)
+const prop = async (code) => (await db.query(`select id from properties where code = $1`, [code])).rows[0].id
+const HO = await prop('HO'), RIVA = await prop('RIVA'), GRP = await prop('GRP')
+let R, rivaExpense
+await step('properties exist and everything recorded so far belongs to Head Office', async () => {
+  assert.equal(Number((await db.query(`select count(*) from properties`)).rows[0].count), 10)
+  for (const t of ['welfare_members', 'events', 'income_transactions', 'expense_transactions', 'committee_terms']) {
+    assert.equal(Number((await db.query(`select count(*) from ${t} where property_id <> $1`, [HO])).rows[0].count), 0, t)
+  }
+})
+await step('a property finance officer sees only their own property', async () => {
+  R = await one(T, `select admin_create_user('riva.fin@test.lk','Riva-pass-2026!','Riva Finance','rivafin',null,$1,null,false,$2)`, [await roleId('finance_manager'), RIVA])
+  const access = await one(R, `select my_access()`)
+  assert.equal(access.property.code, 'RIVA')
+  assert.deepEqual(access.properties.map((p) => p.code), ['RIVA'])
+  assert.equal(Number(await one(R, `select count(*) from expense_transactions`)), 0)
+  assert.equal(Number(await one(R, `select count(*) from income_transactions`)), 0)
+  assert.equal(Number(await one(R, `select count(*) from users where id <> $1`, [R])), 0)
+})
+await step('a property records its own money, invisible to Head Office staff', async () => {
+  rivaExpense = await one(R, `select submit_expense($1::jsonb)`, [JSON.stringify({ category_id: (await db.query(`select id from transaction_categories where type = 'expense' and ledger = 'general' and is_active limit 1`)).rows[0].id, amount: 4000, expense_date: today,
+    description: 'Riva sports day snacks', payment_method: 'cash', idempotency_key: crypto.randomUUID() })])
+  assert.equal(await one(T, `select property_id from expense_transactions where id = $1`, [rivaExpense]), RIVA)
+  assert.equal(Number(await one(SA, `select count(*) from expense_transactions where id = $1`, [rivaExpense])), 0)
+  assert.equal(Number(await one(T, `select count(*) from expense_transactions where id = $1`, [rivaExpense])), 1)
+})
+await step('reports cover your own property only', async () => {
+  await rejects(as(R, `select finance_summary($1::date,$2::date,null,$3)`, ['2020-01-01', '2030-12-31', HO]), /another property/)
+  const own = await one(R, `select finance_summary($1::date,$2::date)`, ['2020-01-01', '2030-12-31'])
+  assert.equal(Number(own.pending_expenses.amount), 4000)
+  const all = await one(T, `select finance_summary($1::date,$2::date)`, ['2020-01-01', '2030-12-31'])
+  const ho = await one(T, `select finance_summary($1::date,$2::date,null,$3)`, ['2020-01-01', '2030-12-31', HO])
+  assert.equal(Number(all.pending_expenses.amount) - Number(ho.pending_expenses.amount), 4000)
+})
+await step('a property cannot change another property\'s records', async () => {
+  await rejects(as(R, `update expense_transactions set description = 'x' where property_id = $1 returning id`, [HO]).then((r) => { if (!r.length) throw new Error('blocked') }))
+  await rejects(as(SA, `select upsert_member(null, $1::jsonb)`, [JSON.stringify({ full_name: 'Sneaky', property_id: RIVA })]), /own property/)
+})
+await step('each property has its own active committee', async () => {
+  const hoTerm = await one(T, `select id from committee_terms where status = 'active' and property_id = $1`, [HO])
+  const rivaTerm = await one(T, `select upsert_committee_term(null,'Committee 2026/27',$1::date,($1::date + 365),null,$2)`, [today, RIVA])
+  await as(T, `select activate_committee_term($1)`, [rivaTerm])
+  assert.equal(await one(T, `select status from committee_terms where id = $1`, [hoTerm]), 'active')
+  assert.equal(await one(T, `select status from committee_terms where id = $1`, [rivaTerm]), 'active')
+  assert.equal(Number(await one(SA, `select count(*) from committee_terms where id = $1`, [rivaTerm])), 0)
+})
+await step('All Properties events are visible everywhere; property events stay local', async () => {
+  const copy = async (name, p) => (await db.query(`insert into events (name, category_id, start_date, end_date, property_id)
+    select $1, category_id, start_date, end_date, $2 from events where id = $3 returning id`, [name, p, awurudu])).rows[0].id
+  const group = await copy('UGA Group Sports Day', GRP), riva = await copy('Riva Beach Cleanup', RIVA)
+  assert.equal(await one(SA, `select has_event_permission($1,'view')`, [group]), true)
+  assert.equal(await one(SA, `select has_event_permission($1,'manage')`, [group]), false)
+  assert.equal(await one(SA, `select has_event_permission($1,'view')`, [riva]), false)
+  assert.equal((await one(null, `select property from public_events where id = $1`, [riva])) ?? 'not public', 'not public')
+})
+await step('only the Super Admin grants access to all properties', async () => {
+  await rejects(as(SA, `select admin_set_user_property($1,$2,true)`, [R, RIVA]))
+  await as(T, `select admin_set_user_property($1,$2,true)`, [SA, HO])
+  assert.equal(Number(await one(SA, `select count(*) from expense_transactions where id = $1`, [rivaExpense])), 1)
+  const acc = await one(SA, `select my_access()`); assert.equal(acc.properties.length, 10, JSON.stringify(acc.properties.map(p=>p.code)))
+})
+
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`)

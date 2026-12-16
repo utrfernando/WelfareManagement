@@ -8,7 +8,9 @@ export type StaffUser = {
   avatar_url: string | null; status: 'pending' | 'active' | 'inactive'; welfare_member_id: string | null
   role_key: string; role_name: string; role_level: number
   must_change_password?: boolean
+  property_id?: string; all_properties?: boolean
 }
+export type Property = { id: string; code: string; name: string; kind: 'group' | 'head_office' | 'property' }
 export type Customer = {
   id: string; customer_no: string; full_name: string; email: string; phone: string | null; address: string | null
   member_claim: string | null; welfare_member_id: string | null; member_verified_at: string | null
@@ -20,7 +22,11 @@ type Access = {
   permissions: string[]
   event_permissions: { event_id: string; permission: string }[]
   positions: { position: string; term: string; end_date: string }[]
+  property?: Property | null
+  all_properties?: boolean
+  properties?: Property[]
 }
+const VIEW_KEY = 'arena.viewProperty'
 
 type AuthCtx = {
   session: Session | null
@@ -31,7 +37,18 @@ type AuthCtx = {
   isSuperAdmin: boolean
   can: (module: Module, action?: Action) => boolean
   canAny: (...pairs: [Module, Action][]) => boolean
-  canEvent: (ev: { id: string; kind: string; coordinator_id?: string | null }, perm: EventPermission) => boolean
+  canEvent: (ev: { id: string; kind: string; coordinator_id?: string | null; property_id?: string | null }, perm: EventPermission) => boolean
+  /** the person's own property */
+  property: Property | null
+  /** properties the person can see (one for most people) */
+  properties: Property[]
+  multiProperty: boolean
+  /** property chosen in the header switcher; null = all properties I can see */
+  viewProperty: string | null
+  setViewProperty: (id: string | null) => void
+  /** property to preselect in new-record forms */
+  defaultProperty: string | null
+  propertyName: (id?: string | null) => string
   hasEventAssignments: boolean
   refresh: () => Promise<void>
   signOut: () => Promise<void>
@@ -43,6 +60,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null)
   const [access, setAccess] = useState<Access | null>(null)
   const [loading, setLoading] = useState(true)
+  const [viewProp, setViewProp] = useState<string | null>(() => localStorage.getItem(VIEW_KEY))
+  const setViewProperty = useCallback((id: string | null) => {
+    setViewProp(id)
+    if (id) localStorage.setItem(VIEW_KEY, id); else localStorage.removeItem(VIEW_KEY)
+  }, [])
 
   const load = useCallback(async (s: Session | null) => {
     if (!s) { setAccess(null); return }
@@ -73,15 +95,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       evPerms.get(p.event_id)!.add(p.permission)
     }
     const can = (m: Module, a: Action = 'view') => isSA || perms.has(`${m}.${a}`)
+    const properties = access?.properties ?? []
+    const scopeIds = new Set(properties.map((p) => p.id))
+    const groupIds = new Set(properties.filter((p) => p.kind === 'group').map((p) => p.id))
+    const multi = properties.length > 1
+    const viewProperty = multi && viewProp && scopeIds.has(viewProp) ? viewProp : null
+    const home = access?.property ?? null
     // Mirrors public._has_event_permission (the database is the real gatekeeper)
     const canEvent: AuthCtx['canEvent'] = (ev, perm) => {
       if (isSA) return true
       const uid = access?.user?.id
       const mod = eventModule(ev.kind)
+      const inScope = !ev.property_id || scopeIds.has(ev.property_id)
+      const groupView = perm === 'view' && !!ev.property_id && groupIds.has(ev.property_id)
       const modCan = (a: Action) => can(mod, a) || can('events', a)
       if (ev.coordinator_id && ev.coordinator_id === uid &&
           ['view', 'manage', 'manage_participants', 'manage_sponsors', 'submit_expenses', 'record_income', 'view_finance'].includes(perm)) return true
-      switch (perm) {
+      if (inScope || groupView) switch (perm) {
         case 'view': if (modCan('view')) return true; break
         case 'manage': case 'manage_participants': if (modCan('edit')) return true; break
         case 'manage_sponsors': if (modCan('edit') || can('sponsors', 'edit')) return true; break
@@ -104,10 +134,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       canAny: (...pairs) => pairs.some(([m, a]) => can(m, a)),
       canEvent,
       hasEventAssignments: evPerms.size > 0,
+      property: home,
+      properties,
+      multiProperty: multi,
+      viewProperty,
+      setViewProperty,
+      defaultProperty: viewProperty ?? home?.id ?? null,
+      propertyName: (id) => properties.find((p) => p.id === id)?.name ?? (id && id === home?.id ? home.name : ''),
       refresh: () => load(session),
       signOut: async () => { await supabase.auth.signOut(); setAccess(null) },
     }
-  }, [session, loading, access, load])
+  }, [session, loading, access, load, viewProp, setViewProperty])
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

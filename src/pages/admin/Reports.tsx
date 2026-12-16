@@ -17,17 +17,17 @@ type EvFin = { event_id: string; name: string; kind: string; status: string; sta
 type Merch = { product_id: string; code: string; name: string; category: string; qty_sold: number; gross: number; discounts: number; net: number; cogs: number; stock_on_hand: number; stock_value: number }
 
 export default function Reports() {
-  const { can } = useAuth()
+  const { can, viewProperty } = useAuth()
   const org = useOrgName()
   const [period, setPeriod] = usePeriod()
   const [f, setF] = useState({ event: '', category: '', method: '', status: 'approved' })
   const events = useEventsList()
   const cats = useCategories()
   const evId = f.event && f.event !== 'general' ? f.event : null
-  const summary = useQuery({ queryKey: ['fin-summary', period.from, period.to, evId], queryFn: () => rpc<FinanceSummary>('finance_summary', { p_from: period.from, p_to: period.to, p_event: evId }) })
-  const trend = useQuery({ queryKey: ['trend', period.from, period.to], queryFn: () => rpc<{ month: string; income: number; company?: number; expenses: number; merchandise: number }[]>('monthly_trend', { p_from: period.from, p_to: period.to }) })
-  const evFin = useQuery({ queryKey: ['event-fin', period.from, period.to], queryFn: () => rpc<EvFin[]>('event_financials', { p_from: period.from, p_to: period.to }) })
-  const merch = useQuery({ queryKey: ['merch-perf', period.from, period.to], queryFn: () => rpc<Merch[]>('merchandise_performance', { p_from: period.from, p_to: period.to }) })
+  const summary = useQuery({ queryKey: ['fin-summary', viewProperty, period.from, period.to, evId], queryFn: () => rpc<FinanceSummary>('finance_summary', { p_from: period.from, p_to: period.to, p_event: evId, p_property: evId ? null : viewProperty }) })
+  const trend = useQuery({ queryKey: ['trend', viewProperty, period.from, period.to], queryFn: () => rpc<{ month: string; income: number; company?: number; expenses: number; merchandise: number }[]>('monthly_trend', { p_from: period.from, p_to: period.to, p_property: viewProperty }) })
+  const evFin = useQuery({ queryKey: ['event-fin', viewProperty, period.from, period.to], queryFn: () => rpc<EvFin[]>('event_financials', { p_from: period.from, p_to: period.to, p_property: viewProperty }) })
+  const merch = useQuery({ queryKey: ['merch-perf', viewProperty, period.from, period.to], queryFn: () => rpc<Merch[]>('merchandise_performance', { p_from: period.from, p_to: period.to, p_property: viewProperty }) })
   const txq = useTransactions()
   const txns = (txq.data ?? []).filter((t) => t.date >= period.from && t.date <= period.to && (!f.event || (f.event === 'general' ? !t.event_id : t.event_id === f.event))
     && (!f.category || t.category_id === f.category) && (!f.method || t.payment_method === f.method) && (!f.status || t.status === f.status))

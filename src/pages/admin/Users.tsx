@@ -9,12 +9,14 @@ import { DeleteUserDialog, generatePassword, LoginDetailsDialog, PasswordField, 
 import { useAction } from '@/lib/hooks'
 import { Avatar, Badge, Button, Card, Checkbox, DataTable, Dialog, Dropdown, Field, Input, Notice, PageHeader, Select, StatusBadge, Tabs, TabsList, TabsTrigger, useConfirm, type Column } from '@/components/ui'
 import { errMsg, fmtDateTime } from '@/lib/utils'
+import { PropertyBadge, PropertyField } from '@/components/Property'
 
 export type UserRow = {
   id: string; username: string; full_name: string; email: string; contact_number: string | null; avatar_url: string | null
   status: string; system_role_id: string; welfare_member_id: string | null; last_login_at: string | null; created_at: string
   system_roles: { key: string; name: string; level: number } | null
   welfare_members: { full_name: string; member_no: string } | null
+  property_id?: string; all_properties?: boolean
 }
 export type Role = { id: string; key: string; name: string; level: number; is_active: boolean; is_system: boolean; description: string | null }
 
@@ -33,7 +35,7 @@ export function useUsersData() {
 }
 
 export default function Users() {
-  const { can, staff, isSuperAdmin } = useAuth()
+  const { can, staff, isSuperAdmin, viewProperty } = useAuth()
   const nav = useNavigate()
   const confirm = useConfirm()
   const { users, roles, positionsByMember } = useUsersData()
@@ -54,7 +56,7 @@ export default function Users() {
       : tab === 'admins' ? lvl <= 2
       : tab === 'committee' ? lvl > 2 && posOf(u).length > 0
       : lvl > 2 && posOf(u).length === 0
-    return inTab && (!position || posOf(u).includes(position))
+    return inTab && (!position || posOf(u).includes(position)) && (!viewProperty || u.property_id === viewProperty)
   })
 
   const setStatus = useAction(async (a: { u: UserRow; status: string }) => rpc('admin_update_user', {
@@ -72,7 +74,8 @@ export default function Users() {
     { key: 'u', header: 'User', sortValue: (u) => u.full_name, cell: (u) => (
       <div className="flex items-center gap-3"><Avatar name={u.full_name} url={u.avatar_url} size={34} />
         <div><p className="font-medium">{u.full_name} {u.system_roles?.key === 'super_admin' && <ShieldCheck className="inline size-4 text-gold-500" aria-label="Super Admin" />}</p>
-          <p className="text-xs text-stone-500">@{u.username} · {u.email}</p></div></div>) },
+          <p className="text-xs text-stone-500">@{u.username} · {u.email}</p>
+          <div className="mt-0.5 flex gap-1"><PropertyBadge id={u.property_id} />{u.all_properties && <Badge tone="blue">sees all properties</Badge>}</div></div></div>) },
     { key: 'role', header: 'Role', sortValue: (u) => u.system_roles?.name ?? '', cell: (u) => <Badge tone={(u.system_roles?.level ?? 3) <= 2 ? 'gold' : 'neutral'}>{u.system_roles?.name}</Badge> },
     { key: 'pos', header: 'Welfare position', cell: (u) => posOf(u).length ? posOf(u).map((p) => <Badge key={p} tone="green" className="mr-1">{p}</Badge>) : <span className="text-stone-400">—</span>, hideOnMobile: true },
     { key: 'member', header: 'Member record', cell: (u) => u.welfare_members ? <span className="text-xs">{u.welfare_members.member_no}</span> : <span className="text-xs text-stone-400">Not linked</span>, hideOnMobile: true },
@@ -133,12 +136,17 @@ export function UserDialog({ user, roles, onClose, onCreated }: { user: UserRow 
   const canChangeEmail = !user || user.id === staff?.id || isSuperAdmin || (user.system_roles?.level ?? 3) > 2
   const [pw, setPw] = useState(() => generatePassword())
   const [mustChange, setMustChange] = useState(true)
+  const { defaultProperty, multiProperty } = useAuth()
+  const [propertyId, setPropertyId] = useState(user?.property_id ?? defaultProperty ?? '')
+  const [allProps, setAllProps] = useState(!!user?.all_properties)
   const save = useAction(async (f: Record<string, string>) => {
     if (!user) {
       const problem = passwordProblem(pw); if (problem) throw new Error(problem)
       // created directly in the database: ready to sign in, no confirmation email needed
       await rpc('admin_create_user', { p_email: f.email!.trim(), p_password: pw, p_full_name: f.full_name, p_username: f.username, p_contact: f.contact || null,
-        p_role_id: f.role, p_member_id: f.member || null, p_must_change: mustChange })
+        p_role_id: f.role, p_member_id: f.member || null, p_must_change: mustChange, p_property: propertyId || null }).then(async (id) => {
+          if (allProps) await rpc('admin_set_user_property', { p_user: id, p_property: propertyId, p_all: true })
+        })
       onCreated?.({ full_name: f.full_name!.trim(), username: f.username!.trim().toLowerCase(), email: f.email!.trim().toLowerCase(), password: pw, mustChange })
       return
     }
@@ -146,6 +154,8 @@ export function UserDialog({ user, roles, onClose, onCreated }: { user: UserRow 
     if (newEmail && newEmail !== user.email.toLowerCase()) await rpc('admin_set_email', { p_user: user.id, p_email: newEmail })
     await rpc('admin_update_user', { p_user: user.id, p_full_name: f.full_name, p_username: f.username, p_contact: f.contact || null, p_role_id: f.role,
       p_member_id: f.member || null, p_status: f.status, p_avatar_url: null })
+    if (multiProperty && propertyId && (propertyId !== user.property_id || allProps !== !!user.all_properties))
+      await rpc('admin_set_user_property', { p_user: user.id, p_property: propertyId, p_all: allProps })
   }, { success: user ? 'User updated' : 'User created. They can sign in straight away.', invalidate: [['users']], onDone: onClose })
 
   return (
@@ -159,6 +169,8 @@ export function UserDialog({ user, roles, onClose, onCreated }: { user: UserRow 
         {!user && <div className="sm:col-span-2 space-y-2"><PasswordField value={pw} onChange={setPw} label="Password" />
           <Checkbox label="Ask them to choose their own password when they first sign in (recommended)" checked={mustChange} onChange={(e) => setMustChange(e.target.checked)} /></div>}
         <Field label="Contact number"><Input name="contact" defaultValue={user?.contact_number ?? ''} /></Field>
+        <PropertyField value={propertyId} onChange={setPropertyId} hint="They see and work on this property's welfare" />
+        {isSuperAdmin && <div className="flex items-end pb-2"><Checkbox label="Can see all properties (group-wide view and combined totals)" checked={allProps} onChange={(e) => setAllProps(e.target.checked)} /></div>}
         <Field label="System role" required hint={isSuperAdmin ? undefined : 'Only the Super Admin can create administrators'}>
           <Select name="role" defaultValue={user?.system_role_id ?? assignable.find((r) => r.key === 'staff')?.id} required>
             {assignable.map((r) => <option key={r.id} value={r.id}>{r.name}{r.level === 2 ? ' (admin)' : ''}</option>)}

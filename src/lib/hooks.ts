@@ -45,7 +45,7 @@ export function useStaffList() {
 export function useEventsList() {
   return useQuery({
     queryKey: ['events-list'],
-    queryFn: async () => unwrap(await supabase.from('events').select('id, name, kind, status, start_date, coordinator_id').order('start_date', { ascending: false })),
+    queryFn: async () => unwrap(await supabase.from('events').select('id, name, kind, status, start_date, coordinator_id, property_id').order('start_date', { ascending: false })),
   })
 }
 

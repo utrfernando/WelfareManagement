@@ -8,20 +8,29 @@ import { useAction } from '@/lib/hooks'
 import { exportExcel, exportPdf } from '@/lib/export'
 import { Avatar, Badge, Button, Card, CardHeader, Dialog, Dropdown, EmptyState, Field, Input, LoadingBlock, Notice, PageHeader, Select, StatusBadge, Textarea, useConfirm } from '@/components/ui'
 import { errMsg, fmtDate } from '@/lib/utils'
+import { PropertyField } from '@/components/Property'
 
-type Term = { id: string; name: string; start_date: string; end_date: string; status: string; notes: string | null; activated_at: string | null; archived_at: string | null }
+type Term = { id: string; name: string; start_date: string; end_date: string; status: string; notes: string | null; activated_at: string | null; archived_at: string | null
+  property_id?: string; properties?: { name: string; kind: string } | null }
 type Assignment = { id: string; term_id: string; position_id: string; member_id: string; start_date: string | null; end_date: string | null; is_active: boolean; notes: string | null
   welfare_members: { full_name: string; avatar_url: string | null; member_no: string; department: string | null } | null }
 type Position = { id: string; name: string; sort_order: number; is_active: boolean; max_holders: number | null }
 
 export default function Committees() {
-  const { can } = useAuth()
+  const { can, viewProperty, property, multiProperty } = useAuth()
   const confirm = useConfirm()
-  const terms = useQuery({ queryKey: ['terms'], queryFn: async () => unwrap(await supabase.from('committee_terms').select('*').order('start_date', { ascending: false })) as Term[] })
+  const terms = useQuery({ queryKey: ['terms'], queryFn: async () => unwrap(await supabase.from('committee_terms').select('*, properties(name, kind)').order('start_date', { ascending: false })) as Term[] })
+  const shown = (terms.data ?? []).filter((t) => !viewProperty || t.property_id === viewProperty)
+  const otherProperty = (t: Term) => (multiProperty || t.property_id !== property?.id) ? t.properties?.name : null
   const positions = useQuery({ queryKey: ['positions'], queryFn: async () => unwrap(await supabase.from('welfare_positions').select('*').order('sort_order')) as Position[] })
   const [termId, setTermId] = useState<string | null>(null)
-  useEffect(() => { if (!termId && terms.data?.length) setTermId((terms.data.find((t) => t.status === 'active') ?? terms.data[0]!).id) }, [terms.data, termId])
-  const term = terms.data?.find((t) => t.id === termId) ?? null
+  useEffect(() => {
+    if (termId && shown.some((t) => t.id === termId)) return
+    const mine = shown.filter((t) => t.property_id === (viewProperty ?? property?.id))
+    const pick = mine.find((t) => t.status === 'active') ?? shown.find((t) => t.status === 'active') ?? shown[0]
+    setTermId(pick?.id ?? null)
+  }, [shown, termId, viewProperty, property?.id])
+  const term = shown.find((t) => t.id === termId) ?? null
   const assignments = useQuery({ enabled: !!termId, queryKey: ['assignments', termId], queryFn: async () =>
     unwrap(await supabase.from('committee_assignments').select('*, welfare_members(full_name, avatar_url, member_no, department)').eq('term_id', termId!)) as Assignment[] })
   const [editTerm, setEditTerm] = useState<Term | 'new' | null>(null)
@@ -57,12 +66,13 @@ export default function Committees() {
       <div className="grid gap-6 lg:grid-cols-[18rem_1fr]">
         <Card className="h-fit">
           <CardHeader title="Terms" />
-          {terms.isLoading ? <LoadingBlock rows={3} /> : !terms.data?.length ? <EmptyState title="No committee terms yet" /> : (
+          {terms.isLoading ? <LoadingBlock rows={3} /> : !shown.length ? <EmptyState title="No committee terms yet" /> : (
             <ul className="p-2">
-              {terms.data.map((t) => (
+              {shown.map((t) => (
                 <li key={t.id}><button onClick={() => setTermId(t.id)} className={`w-full rounded-lg px-3 py-2.5 text-left cursor-pointer ${t.id === termId ? 'bg-brand-50 ring-1 ring-brand-200' : 'hover:bg-stone-50'}`}>
                   <div className="flex items-center justify-between gap-2"><span className="font-medium text-sm">{t.name}</span><StatusBadge status={t.status} /></div>
                   <p className="text-xs text-stone-500">{fmtDate(t.start_date)} – {fmtDate(t.end_date)}</p>
+                  {otherProperty(t) && <p className="text-xs font-medium text-brand-800">{otherProperty(t)}</p>}
                 </button></li>
               ))}
             </ul>
@@ -75,7 +85,7 @@ export default function Committees() {
               action={<div className="flex flex-wrap gap-2">
                 {term.status !== 'archived' && can('committees', 'edit') && <Button size="sm" variant="outline" onClick={() => setEditTerm(term)}><Pencil />Edit</Button>}
                 {term.status === 'draft' && can('committees', 'approve') && <Button size="sm" onClick={async () => {
-                  if (await confirm({ title: `Activate ${term.name}?`, description: 'The current active committee will be archived. Its members lose position-based access; history is kept.', confirmLabel: 'Activate' })) activate.mutate(term.id)
+                  if (await confirm({ title: `Activate ${term.name}?`, description: 'The current active committee of this property will be archived. Its members lose position-based access; history is kept.', confirmLabel: 'Activate' })) activate.mutate(term.id)
                 }}><Play />Activate</Button>}
                 {term.status === 'active' && can('committees', 'approve') && <Button size="sm" variant="outline" onClick={async () => {
                   if (await confirm({ title: `Archive ${term.name}?`, description: 'Members of this committee will lose position-based permissions. Records are kept.', destructive: true, confirmLabel: 'Archive' })) archive.mutate(term.id)
@@ -120,12 +130,15 @@ export default function Committees() {
 
 function TermDialog({ term, onClose }: { term: Term | null; onClose: () => void }) {
   const y = new Date().getFullYear()
-  const save = useAction((f: Record<string, string>) => rpc('upsert_committee_term', { p_id: term?.id ?? null, p_name: f.name, p_start: f.start, p_end: f.end, p_notes: f.notes || null }),
+  const { defaultProperty } = useAuth()
+  const [propertyId, setPropertyId] = useState(term?.property_id ?? defaultProperty ?? '')
+  const save = useAction((f: Record<string, string>) => rpc('upsert_committee_term', { p_id: term?.id ?? null, p_name: f.name, p_start: f.start, p_end: f.end, p_notes: f.notes || null, p_property: propertyId || null }),
     { success: 'Saved', invalidate: [['terms']], onDone: onClose })
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()} title={term ? 'Edit committee term' : 'New committee term'}
       footer={<><Button variant="outline" onClick={onClose}>Cancel</Button><Button form="term-form" loading={save.isPending}>Save</Button></>}>
       <form id="term-form" className="space-y-3" onSubmit={(e) => { e.preventDefault(); save.mutate(Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>) }}>
+        {!term && <PropertyField value={propertyId} onChange={setPropertyId} label="Committee of" hint="Choose All Properties for the group welfare committee" />}
         <Field label="Name" required><Input name="name" defaultValue={term?.name ?? `Welfare Committee ${y}/${String(y + 1).slice(2)}`} required /></Field>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Start date" required><Input type="date" name="start" defaultValue={term?.start_date} required /></Field>
@@ -139,11 +152,13 @@ function TermDialog({ term, onClose }: { term: Term | null; onClose: () => void 
 }
 
 function AssignDialog({ term, position, onClose }: { term: Term; position: Position; onClose: () => void }) {
-  const members = useQuery({ queryKey: ['members-active'], queryFn: async () => unwrap(await supabase.from('welfare_members').select('id, full_name, member_no, department').eq('status', 'active').order('full_name')) })
+  const members = useQuery({ queryKey: ['members-active'], queryFn: async () => unwrap(await supabase.from('welfare_members').select('id, full_name, member_no, department, property_id').eq('status', 'active').order('full_name')) })
+  const { properties } = useAuth()
+  const groupTerm = term.properties?.kind === 'group' || properties.find((p) => p.id === term.property_id)?.kind === 'group'
   const [q, setQ] = useState('')
   const save = useAction((f: Record<string, string>) => rpc('assign_committee_member', { p_term: term.id, p_position: position.id, p_member: f.member,
     p_start: f.start || null, p_end: f.end || null, p_notes: f.notes || null }), { success: 'Member assigned', invalidate: [['assignments', term.id]], onDone: onClose })
-  const list = (members.data ?? []).filter((m) => `${m.full_name} ${m.member_no} ${m.department ?? ''}`.toLowerCase().includes(q.toLowerCase()))
+  const list = (members.data ?? []).filter((m) => (groupTerm || !term.property_id || m.property_id === term.property_id) && `${m.full_name} ${m.member_no} ${m.department ?? ''}`.toLowerCase().includes(q.toLowerCase()))
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()} title={`Assign ${position.name}`} description={term.name}
       footer={<><Button variant="outline" onClick={onClose}>Cancel</Button><Button form="assign-form" loading={save.isPending}>Assign</Button></>}>

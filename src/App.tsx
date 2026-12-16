@@ -28,6 +28,7 @@ const OrgChart = L(() => import('@/pages/admin/OrgChart'))
 const Users = L(() => import('@/pages/admin/Users'))
 const UserProfile = L(() => import('@/pages/admin/UserProfile'))
 const AccessControl = L(() => import('@/pages/admin/AccessControl'))
+const Properties = L(() => import('@/pages/admin/Properties'))
 const Events = L(() => import('@/pages/admin/Events'))
 const EventDetail = L(() => import('@/pages/admin/EventDetail'))
 const Finance = L(() => import('@/pages/admin/Finance'))
@@ -96,6 +97,7 @@ export default function App() {
           <Route path="users" element={<Guard need={[['user_management', 'view']]}><Users /></Guard>} />
           <Route path="users/:id" element={<Guard need={[['user_management', 'view']]}><UserProfile /></Guard>} />
           <Route path="access" element={<Guard allow={(a) => a.isSuperAdmin}><AccessControl /></Guard>} />
+        <Route path="properties" element={<Guard allow={(a) => a.isSuperAdmin}><Properties /></Guard>} />
           <Route path="events" element={<Events />} />
           <Route path="events/:id" element={<EventDetail />} />
           <Route path="finance" element={<Guard need={financeView}><Finance /></Guard>} />

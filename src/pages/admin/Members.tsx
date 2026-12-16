@@ -8,28 +8,30 @@ import { useAction } from '@/lib/hooks'
 import { exportExcel, exportPdf, readExcel } from '@/lib/export'
 import { Avatar, Button, Card, DataTable, Dialog, Dropdown, Field, Input, Notice, PageHeader, Select, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger, Textarea, type Column } from '@/components/ui'
 import { errMsg, fmtDate } from '@/lib/utils'
+import { PropertyBadge, PropertyField } from '@/components/Property'
 
 export type Member = {
   id: string; member_no: string; full_name: string; employee_id: string | null; department: string | null; email: string | null
   contact_number: string | null; status: string; membership_start: string; membership_end: string | null; avatar_url: string | null; notes: string | null
+  property_id?: string
 }
 
 export default function Members() {
-  const { can } = useAuth()
+  const { can, viewProperty } = useAuth()
   const [status, setStatus] = useState('active')
   const [dept, setDept] = useState('')
   const [editing, setEditing] = useState<Member | 'new' | null>(null)
   const [importOpen, setImportOpen] = useState(false)
   const q = useQuery({ queryKey: ['members'], queryFn: async () => unwrap(await supabase.from('welfare_members').select('*').order('full_name')) as Member[] })
   const departments = useMemo(() => [...new Set((q.data ?? []).map((m) => m.department).filter(Boolean))].sort() as string[], [q.data])
-  const rows = (q.data ?? []).filter((m) => (!status || m.status === status) && (!dept || m.department === dept))
+  const rows = (q.data ?? []).filter((m) => (!viewProperty || m.property_id === viewProperty) && (!status || m.status === status) && (!dept || m.department === dept))
   const toggle = useAction((m: Member) => rpc('upsert_member', { p_id: m.id, p_data: { ...m, status: m.status === 'active' ? 'inactive' : 'active' } }),
     { success: 'Membership updated', invalidate: [['members']] })
 
   const cols: Column<Member>[] = [
     { key: 'name', header: 'Member', sortValue: (m) => m.full_name, cell: (m) => (
       <div className="flex items-center gap-3"><Avatar name={m.full_name} url={m.avatar_url} size={32} />
-        <div><p className="font-medium">{m.full_name}</p><p className="text-xs text-stone-500">{m.member_no}{m.employee_id && ` · Emp ${m.employee_id}`}</p></div></div>) },
+        <div><p className="font-medium">{m.full_name}</p><p className="text-xs text-stone-500">{m.member_no}{m.employee_id && ` · Emp ${m.employee_id}`}</p><PropertyBadge id={m.property_id} className="mt-0.5" /></div></div>) },
     { key: 'dept', header: 'Department', sortValue: (m) => m.department, cell: (m) => m.department ?? '—', hideOnMobile: true },
     { key: 'contact', header: 'Contact', cell: (m) => <div className="text-xs"><p>{m.email ?? '—'}</p><p className="text-stone-500">{m.contact_number}</p></div>, hideOnMobile: true },
     { key: 'since', header: 'Membership', sortValue: (m) => m.membership_start, cell: (m) => <span className="text-xs">{fmtDate(m.membership_start)} → {m.membership_end ? fmtDate(m.membership_end) : 'ongoing'}</span>, hideOnMobile: true },
@@ -80,9 +82,11 @@ export default function Members() {
 }
 
 function MemberDialog({ member, onClose }: { member: Member | null; onClose: () => void }) {
+  const { defaultProperty } = useAuth()
+  const [propertyId, setPropertyId] = useState(member?.property_id ?? defaultProperty ?? '')
   const [avatar, setAvatar] = useState(member?.avatar_url ?? '')
   const [uploading, setUploading] = useState(false)
-  const save = useAction((data: Record<string, unknown>) => rpc('upsert_member', { p_id: member?.id ?? null, p_data: { ...data, avatar_url: avatar } }),
+  const save = useAction((data: Record<string, unknown>) => rpc('upsert_member', { p_id: member?.id ?? null, p_data: { ...data, avatar_url: avatar, property_id: propertyId || null } }),
     { success: member ? 'Member updated' : 'Member added', invalidate: [['members']], onDone: onClose })
   async function onFile(f?: File) {
     if (!f) return
@@ -97,6 +101,7 @@ function MemberDialog({ member, onClose }: { member: Member | null; onClose: () 
           <Avatar name={member?.full_name} url={avatar} size={56} />
           <Field label="Profile picture" hint="JPG/PNG/WebP up to 2 MB"><Input type="file" accept="image/*" onChange={(e) => onFile(e.target.files?.[0])} disabled={uploading} /></Field>
         </div>
+        <div className="sm:col-span-2"><PropertyField value={propertyId} onChange={setPropertyId} hint="The property whose welfare association this person belongs to" /></div>
         <Field label="Full name" required><Input name="full_name" defaultValue={member?.full_name} required minLength={2} /></Field>
         <Field label="Employee ID"><Input name="employee_id" defaultValue={member?.employee_id ?? ''} /></Field>
         <Field label="Department"><Input name="department" defaultValue={member?.department ?? ''} /></Field>
@@ -112,18 +117,21 @@ function MemberDialog({ member, onClose }: { member: Member | null; onClose: () 
 }
 
 function ImportDialog({ onClose }: { onClose: () => void }) {
+  const { defaultProperty } = useAuth()
+  const [propertyId, setPropertyId] = useState(defaultProperty ?? '')
   const [rows, setRows] = useState<Record<string, string>[]>([])
   const [result, setResult] = useState<{ imported: number; errors: { row: number; name: string; error: string }[] } | null>(null)
   const ref = useRef<HTMLInputElement>(null)
   const run = useAction(() => rpc<typeof result>('import_members', { p_rows: rows.map((r) => ({
     full_name: r.full_name ?? r.name, employee_id: r.employee_id, department: r.department, email: r.email,
-    contact_number: r.contact_number ?? r.contact ?? r.phone, membership_start: r.membership_start, membership_end: r.membership_end, status: r.status || 'active',
+    contact_number: r.contact_number ?? r.contact ?? r.phone, membership_start: r.membership_start, membership_end: r.membership_end, status: r.status || 'active', property_id: propertyId || null,
   })) }), { invalidate: [['members']], onDone: (r) => setResult(r) })
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()} title="Import members from Excel" wide
       footer={<><Button variant="outline" onClick={onClose}>Close</Button>{!result && <Button disabled={!rows.length} loading={run.isPending} onClick={() => run.mutate()}>Import {rows.length} rows</Button>}</>}>
       <div className="space-y-4">
         <Notice>Use an .xlsx file whose first row has these headers: <b>full_name</b>, employee_id, department, email, contact_number, membership_start (YYYY-MM-DD), membership_end, status. Duplicate employee IDs or emails are reported and skipped.</Notice>
+        <PropertyField value={propertyId} onChange={setPropertyId} label="Import into" />
         <Input ref={ref} type="file" accept=".xlsx" onChange={async (e) => { const f = e.target.files?.[0]; if (f) { try { setRows(await readExcel(f)); setResult(null) } catch (err) { toast.error(errMsg(err)) } } }} />
         {rows.length > 0 && !result && <p className="text-sm text-stone-600">{rows.length} rows found. First: <b>{rows[0]!.full_name ?? rows[0]!.name}</b></p>}
         {result && (

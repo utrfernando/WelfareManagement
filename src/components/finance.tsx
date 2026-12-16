@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { useAuth } from '@/lib/auth'
 import { rpc, signedUrl, supabase, unwrap, uploadFile } from '@/lib/supabase'
 import { useAction, useCategories, useEventsList } from '@/lib/hooks'
+import { PropertyBadge, PropertyField } from '@/components/Property'
 import { Badge, Button, DescList, Dialog, Field, Input, Notice, Select, StatusBadge, Textarea, useConfirm, type Column } from '@/components/ui'
 import { errMsg, fmtDate, fmtDateTime, money, titleCase, today } from '@/lib/utils'
 
@@ -16,6 +17,7 @@ export type Txn = {
   vendor?: string | null; reviewed_by?: string | null; approved_by?: string | null; remarks: string | null; correction_of: string | null; correction_reason: string | null
   transaction_categories?: { name: string; ledger: string; is_company_funding?: boolean } | null; events?: { name: string; kind: string; coordinator_id: string | null } | null
   submitter?: { full_name: string } | null
+  property_id?: string
 }
 
 const SEL_INC = '*, transaction_categories(*), events(name, kind, coordinator_id), submitter:users!income_transactions_recorded_by_fkey(full_name)'
@@ -26,18 +28,22 @@ export const isCompanyFunds = (t: Pick<Txn, 'kind' | 'transaction_categories'>) 
 
 /** Load income + expenses the user can see (RLS filters rows), normalised to one shape. */
 export function useTransactions(filter: { eventId?: string | null; kind?: 'income' | 'expense' } = {}) {
+  const { viewProperty } = useAuth()
+  const prop = filter.eventId ? null : viewProperty
   return useQuery({
-    queryKey: ['transactions', filter.eventId ?? 'all', filter.kind ?? 'both'],
+    queryKey: ['transactions', filter.eventId ?? 'all', filter.kind ?? 'both', prop],
     queryFn: async () => {
       const out: Txn[] = []
       if (filter.kind !== 'expense') {
         let q = supabase.from('income_transactions').select(SEL_INC).order('txn_date', { ascending: false }).limit(2000)
         if (filter.eventId) q = q.eq('event_id', filter.eventId)
+        if (prop) q = q.eq('property_id', prop)
         out.push(...(unwrap(await q) as Record<string, unknown>[]).map((r) => ({ ...r, kind: 'income', date: r.txn_date, doc: r.document_url, by: r.recorded_by } as unknown as Txn)))
       }
       if (filter.kind !== 'income') {
         let q = supabase.from('expense_transactions').select(SEL_EXP).order('expense_date', { ascending: false }).limit(2000)
         if (filter.eventId) q = q.eq('event_id', filter.eventId)
+        if (prop) q = q.eq('property_id', prop)
         out.push(...(unwrap(await q) as Record<string, unknown>[]).map((r) => ({ ...r, kind: 'expense', date: r.expense_date, doc: r.receipt_url, by: r.submitted_by } as unknown as Txn)))
       }
       return out.sort((a, b) => b.date.localeCompare(a.date))
@@ -46,7 +52,7 @@ export function useTransactions(filter: { eventId?: string | null; kind?: 'incom
 }
 
 export const txnColumns = (opts: { showEvent?: boolean } = {}): Column<Txn>[] => [
-  { key: 'no', header: 'Transaction', sortValue: (t) => t.txn_no, cell: (t) => <div><p className="font-medium">{t.txn_no}</p><p className="text-xs text-stone-500">{fmtDate(t.date)}</p></div> },
+  { key: 'no', header: 'Transaction', sortValue: (t) => t.txn_no, cell: (t) => <div><p className="font-medium">{t.txn_no}</p><p className="text-xs text-stone-500">{fmtDate(t.date)}</p><PropertyBadge id={t.property_id} className="mt-1" /></div> },
   { key: 'type', header: 'Type', cell: (t) => isCompanyFunds(t) ? <Badge tone="blue">company funds</Badge> : <Badge tone={t.kind === 'income' ? 'green' : 'red'}>{t.kind}</Badge> },
   { key: 'cat', header: 'Category', sortValue: (t) => t.transaction_categories?.name ?? '', cell: (t) => <div><p>{t.transaction_categories?.name}</p><p className="max-w-56 truncate text-xs text-stone-500">{t.description}</p></div> },
   ...(opts.showEvent ? [{ key: 'ev', header: 'Event', hideOnMobile: true, cell: (t: Txn) => t.events?.name ?? <span className="text-stone-400">General</span> }] : []),
@@ -58,7 +64,8 @@ export const txnColumns = (opts: { showEvent?: boolean } = {}): Column<Txn>[] =>
 const invalidateAll = [['transactions'], ['fin-summary'], ['dashboard-stats'], ['event-summary'], ['approvals']]
 
 export function TransactionDialog({ kind, eventId, onClose }: { kind: 'income' | 'expense'; eventId?: string | null; onClose: () => void }) {
-  const { can, canEvent } = useAuth()
+  const { can, canEvent, defaultProperty } = useAuth()
+  const [propertyId, setPropertyId] = useState(defaultProperty ?? '')
   const cats = useCategories(kind)
   const events = useEventsList()
   const [file, setFile] = useState<File | null>(null)
@@ -71,7 +78,7 @@ export function TransactionDialog({ kind, eventId, onClose }: { kind: 'income' |
   const save = useAction(async (f: Record<string, string>) => {
     let doc: string | null = null
     if (file) { const { data } = await supabase.auth.getUser(); doc = await uploadFile('documents', data.user!.id, file, 10) }
-    const p = { ...f, event_id: ev || null, idempotency_key: key, ...(kind === 'income' ? { document_url: doc } : { receipt_url: doc }) }
+    const p = { ...f, event_id: ev || null, property_id: ev ? null : propertyId || null, idempotency_key: key, ...(kind === 'income' ? { document_url: doc } : { receipt_url: doc }) }
     try {
       return await rpc(kind === 'income' ? 'record_income' : 'submit_expense', { p })
     } catch (e) {
@@ -93,6 +100,7 @@ export function TransactionDialog({ kind, eventId, onClose }: { kind: 'income' |
             {evs.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
           </Select>
         </Field>
+        {!ev && <div className="sm:col-span-2"><PropertyField value={propertyId} onChange={setPropertyId} hint="Whose welfare fund this belongs to" /></div>}
         <Field label="Category" required><Select name="category_id" required>{filteredCats.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></Field>
         <Field label="Amount (Rs.)" required><Input name="amount" type="number" step="0.01" min="0.01" required /></Field>
         <Field label={kind === 'income' ? 'Date received' : 'Expense date'} required><Input name={kind === 'income' ? 'txn_date' : 'expense_date'} type="date" defaultValue={today()} max={today()} required /></Field>

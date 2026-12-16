@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import {
-  ArrowUpRight, Bell, HandCoins, Boxes, CalendarDays, ChevronDown, ChevronLeft, ClipboardCheck, CreditCard, Crown, FileBarChart, HeartHandshake, KeyRound, LayoutDashboard,
+  ArrowUpRight, Bell, Building2, HandCoins, Boxes, CalendarDays, ChevronDown, ChevronLeft, ClipboardCheck, CreditCard, Crown, FileBarChart, HeartHandshake, KeyRound, LayoutDashboard,
   LogOut, Menu, Network, Package, Receipt, ScrollText, Settings, ShieldCheck, ShoppingBag, Store, Swords, Trophy, User, UserCog, Users, Wallet, X,
 } from 'lucide-react'
 import { useAuth } from '@/lib/auth'
@@ -10,6 +10,7 @@ import { supabase, rpc } from '@/lib/supabase'
 import { Avatar, Dropdown } from '@/components/ui'
 import { Logo } from '@/components/Logo'
 import { ChangePasswordGate } from '@/components/UserPasswords'
+import { PropertySwitcher } from '@/components/Property'
 import { cn } from '@/lib/utils'
 import { useOrgName } from '@/lib/hooks'
 
@@ -17,7 +18,7 @@ type NavItem = { to: string; label: string; icon: React.ComponentType<{ classNam
 
 export default function AdminLayout() {
   const auth = useAuth()
-  const { can, canAny, staff, isSuperAdmin, hasEventAssignments, access } = auth
+  const { can, canAny, staff, isSuperAdmin, hasEventAssignments, access, viewProperty } = auth
   const [open, setOpen] = useState(false)
   const loc = useLocation()
   const nav = useNavigate()
@@ -40,7 +41,7 @@ export default function AdminLayout() {
     queryFn: async () => (await supabase.from('notifications').select('id', { count: 'exact', head: true }).is('read_at', null)).count ?? 0,
     refetchInterval: 60_000,
   })
-  const stats = useQuery({ queryKey: ['dashboard-stats'], queryFn: () => rpc<Record<string, number | null>>('dashboard_stats'), refetchInterval: 120_000 })
+  const stats = useQuery({ queryKey: ['dashboard-stats', viewProperty], queryFn: () => rpc<Record<string, number | null>>('dashboard_stats', { p_property: viewProperty }), refetchInterval: 120_000 })
 
   const anyEvents = canAny(['events', 'view'], ['awurudu', 'view'], ['uga_battle', 'view']) || hasEventAssignments
   const groups: { title: string; items: NavItem[] }[] = [
@@ -74,6 +75,7 @@ export default function AdminLayout() {
     { title: 'Administration', items: [
       { to: '/admin/users', label: 'Users', icon: Users, show: can('user_management') },
       { to: '/admin/access', label: 'Access Control', icon: KeyRound, show: isSuperAdmin },
+      { to: '/admin/properties', label: 'Properties', icon: Building2, show: isSuperAdmin },
       { to: '/admin/audit', label: 'Audit Log', icon: ScrollText, show: can('audit_logs') },
       { to: '/admin/settings', label: 'Settings', icon: Settings, show: can('system_settings') },
     ] },
@@ -152,7 +154,8 @@ export default function AdminLayout() {
               <ShieldCheck className="size-3.5" />{staff.role_name}
             </span>
           )}
-          <span className="hidden truncate text-[13px] font-medium text-stone-500 md:inline">{today}</span>
+          <PropertySwitcher />
+          <span className="hidden truncate text-[13px] font-medium text-stone-500 xl:inline">{today}</span>
         </div>
         <Link to="/admin/notifications" className="relative flex size-10 items-center justify-center rounded-full bg-white text-ink transition-colors hover:bg-ink hover:text-white" aria-label="Notifications">
           <Bell className="size-[18px]" />

@@ -33,25 +33,28 @@ function daysUntil(date: string) {
 }
 
 export default function Dashboard() {
-  const { staff, can, canAny, access } = useAuth()
+  const { staff, can, canAny, access, viewProperty } = useAuth()
   const [period, setPeriod] = usePeriod()
   const finance = canAny(['financial_management', 'view'], ['reports', 'view'])
-  const stats = useQuery({ queryKey: ['dashboard-stats'], queryFn: () => rpc<Record<string, number | null>>('dashboard_stats') })
-  const summary = useQuery({ enabled: finance, queryKey: ['fin-summary', period.from, period.to],
-    queryFn: () => rpc<FinanceSummary>('finance_summary', { p_from: period.from, p_to: period.to, p_event: null }) })
-  const trend = useQuery({ enabled: finance, queryKey: ['trend', period.from, period.to],
-    queryFn: () => rpc<{ month: string; income: number; company?: number; expenses: number; merchandise: number }[]>('monthly_trend', { p_from: period.from, p_to: period.to }) })
-  const evFin = useQuery({ enabled: finance, queryKey: ['event-fin', period.from, period.to],
-    queryFn: () => rpc<{ event_id: string; name: string; income: number; company?: number; expenses: number; budget: number }[]>('event_financials', { p_from: period.from, p_to: period.to }) })
-  const merch = useQuery({ enabled: canAny(['reports', 'view'], ['merchandise', 'view']), queryKey: ['merch-perf', period.from, period.to],
-    queryFn: () => rpc<{ name: string; net: number; cogs: number; qty_sold: number }[]>('merchandise_performance', { p_from: period.from, p_to: period.to }) })
-  const upcoming = useQuery({ queryKey: ['upcoming-events'], queryFn: async () =>
-    unwrap(await supabase.from('events').select('id,name,kind,status,start_date,venue').gte('end_date', new Date().toISOString().slice(0, 10)).neq('status', 'cancelled').order('start_date').limit(6)) })
-  const recentTx = useQuery({ enabled: finance, queryKey: ['recent-tx'], queryFn: async () => {
-    const [i, e] = await Promise.all([
-      supabase.from('income_transactions').select('id,txn_no,amount,txn_date,status,description').order('created_at', { ascending: false }).limit(5),
-      supabase.from('expense_transactions').select('id,txn_no,amount,expense_date,status,description').order('created_at', { ascending: false }).limit(5),
-    ])
+  const stats = useQuery({ queryKey: ['dashboard-stats', viewProperty], queryFn: () => rpc<Record<string, number | null>>('dashboard_stats', { p_property: viewProperty }) })
+  const summary = useQuery({ enabled: finance, queryKey: ['fin-summary', viewProperty, period.from, period.to],
+    queryFn: () => rpc<FinanceSummary>('finance_summary', { p_from: period.from, p_to: period.to, p_event: null, p_property: viewProperty }) })
+  const trend = useQuery({ enabled: finance, queryKey: ['trend', viewProperty, period.from, period.to],
+    queryFn: () => rpc<{ month: string; income: number; company?: number; expenses: number; merchandise: number }[]>('monthly_trend', { p_from: period.from, p_to: period.to, p_property: viewProperty }) })
+  const evFin = useQuery({ enabled: finance, queryKey: ['event-fin', viewProperty, period.from, period.to],
+    queryFn: () => rpc<{ event_id: string; name: string; income: number; company?: number; expenses: number; budget: number }[]>('event_financials', { p_from: period.from, p_to: period.to, p_property: viewProperty }) })
+  const merch = useQuery({ enabled: canAny(['reports', 'view'], ['merchandise', 'view']), queryKey: ['merch-perf', viewProperty, period.from, period.to],
+    queryFn: () => rpc<{ name: string; net: number; cogs: number; qty_sold: number }[]>('merchandise_performance', { p_from: period.from, p_to: period.to, p_property: viewProperty }) })
+  const upcoming = useQuery({ queryKey: ['upcoming-events', viewProperty], queryFn: async () => {
+    let q = supabase.from('events').select('id,name,kind,status,start_date,venue').gte('end_date', new Date().toISOString().slice(0, 10)).neq('status', 'cancelled')
+    if (viewProperty) q = q.eq('property_id', viewProperty)
+    return unwrap(await q.order('start_date').limit(6))
+  } })
+  const recentTx = useQuery({ enabled: finance, queryKey: ['recent-tx', viewProperty], queryFn: async () => {
+    let iq = supabase.from('income_transactions').select('id,txn_no,amount,txn_date,status,description')
+    let eq = supabase.from('expense_transactions').select('id,txn_no,amount,expense_date,status,description')
+    if (viewProperty) { iq = iq.eq('property_id', viewProperty); eq = eq.eq('property_id', viewProperty) }
+    const [i, e] = await Promise.all([iq.order('created_at', { ascending: false }).limit(5), eq.order('created_at', { ascending: false }).limit(5)])
     return [...unwrap(i).map((x) => ({ ...x, type: 'income', date: x.txn_date })), ...unwrap(e).map((x) => ({ ...x, type: 'expense', date: x.expense_date }))]
       .sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6)
   } })

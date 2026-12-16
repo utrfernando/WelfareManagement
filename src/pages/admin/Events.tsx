@@ -8,24 +8,26 @@ import { publicUrl, rpc, supabase, unwrap, uploadFile } from '@/lib/supabase'
 import { useAction, useStaffList } from '@/lib/hooks'
 import { Badge, Button, Card, Checkbox, Dialog, EmptyState, Field, Input, LoadingBlock, PageHeader, Select, StatusBadge, Textarea } from '@/components/ui'
 import { errMsg, fmtDate, fmtTimeRange, money } from '@/lib/utils'
+import { PropertyBadge, PropertyField } from '@/components/Property'
 
 export type EventRow = {
   id: string; name: string; slug: string; category_id: string; kind: string; description: string | null; banner_url: string | null
   start_date: string; end_date: string; start_time: string | null; end_time: string | null; venue: string | null; coordinator_id: string | null; allocated_budget: number; expected_income: number
   status: string; is_public: boolean; is_featured: boolean; duplicated_from: string | null; committee_term_id: string | null
   event_categories?: { name: string } | null
+  property_id?: string
 }
 const KIND_LABEL: Record<string, string> = { awurudu: 'Awurudu Uthsawaya', sports: 'UGA Battle', general: 'Welfare event' }
 
 export default function Events() {
-  const { canAny, can } = useAuth()
+  const { canAny, can, viewProperty } = useAuth()
   const [params, setParams] = useSearchParams()
   const kind = params.get('kind') ?? ''
   const [status, setStatus] = useState('')
   const [creating, setCreating] = useState(false)
   const [dup, setDup] = useState<EventRow | null>(null)
   const q = useQuery({ queryKey: ['events'], queryFn: async () => unwrap(await supabase.from('events').select('*, event_categories(name)').order('start_date', { ascending: false })) as EventRow[] })
-  const rows = (q.data ?? []).filter((e) => (!kind || e.kind === kind) && (!status || e.status === status))
+  const rows = (q.data ?? []).filter((e) => (!viewProperty || e.property_id === viewProperty) && (!kind || e.kind === kind) && (!status || e.status === status))
   const canCreate = canAny(['events', 'create'], ['awurudu', 'create'], ['uga_battle', 'create'])
   const title = kind ? KIND_LABEL[kind] : 'Events'
 
@@ -53,6 +55,7 @@ export default function Events() {
                 </div>
                 <div className="p-4">
                   <p className="font-semibold text-stone-900 group-hover:text-brand-800">{e.name}</p>
+                  <PropertyBadge id={e.property_id} className="mt-1" />
                   <p className="mt-1 flex items-center gap-1 text-xs text-stone-500"><CalendarDays className="size-3.5" />{fmtDate(e.start_date)}{e.end_date !== e.start_date && ` – ${fmtDate(e.end_date)}`}{e.start_time && ` · ${fmtTimeRange(e.start_time, e.end_time)}`}</p>
                   {e.venue && <p className="mt-0.5 flex items-center gap-1 text-xs text-stone-500"><MapPin className="size-3.5" />{e.venue}</p>}
                   <p className="num mt-2 text-sm">Budget <b>{money(e.allocated_budget)}</b></p>
@@ -73,14 +76,16 @@ export default function Events() {
 
 export function EventDialog({ ev, onClose, defaultKind }: { ev?: EventRow; onClose: () => void; defaultKind?: string }) {
   const nav = useNavigate()
-  const { canAny, can } = useAuth()
+  const { canAny, can, defaultProperty } = useAuth()
+  const [propertyId, setPropertyId] = useState(ev?.property_id ?? defaultProperty ?? '')
   const cats = useQuery({ queryKey: ['event-cats'], queryFn: async () => unwrap(await supabase.from('event_categories').select('*').eq('is_active', true).order('name')) })
   const staff = useStaffList()
   const [banner, setBanner] = useState(ev?.banner_url ?? '')
   const allowedCats = (cats.data ?? []).filter((c) => ev || canAny(['events', 'create'], [c.kind === 'awurudu' ? 'awurudu' : c.kind === 'sports' ? 'uga_battle' : 'events', 'create']))
   const save = useAction(async (f: Record<string, string>) => {
     const row = { name: f.name!.trim(), category_id: f.category_id, description: f.description || null, banner_url: banner || null, start_date: f.start_date, end_date: f.end_date, start_time: f.start_time || null, end_time: f.end_time || null,
-      venue: f.venue || null, coordinator_id: f.coordinator_id || null, status: f.status, is_public: f.is_public === 'on', is_featured: f.is_featured === 'on' }
+      venue: f.venue || null, coordinator_id: f.coordinator_id || null, status: f.status, is_public: f.is_public === 'on', is_featured: f.is_featured === 'on',
+      ...(propertyId ? { property_id: propertyId } : {}) }
     if (ev) {
       unwrap(await supabase.from('events').update(row).eq('id', ev.id).select('id').single())
       if (Number(f.allocated_budget) !== Number(ev.allocated_budget) || Number(f.expected_income) !== Number(ev.expected_income))
@@ -106,6 +111,7 @@ export function EventDialog({ ev, onClose, defaultKind }: { ev?: EventRow; onClo
         save.mutate(f)
       }}>
         <Field label="Event name" required className="sm:col-span-2"><Input name="name" defaultValue={ev?.name} required minLength={3} /></Field>
+        <div className="sm:col-span-2"><PropertyField value={propertyId} onChange={setPropertyId} label="Organised by" hint="Choose All Properties for group-wide events that every property can see" /></div>
         <Field label="Event category" required>
           {cats.isLoading ? <Input disabled /> : <Select name="category_id" defaultValue={defaultCat} required>{allowedCats.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select>}
         </Field>
