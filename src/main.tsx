@@ -11,6 +11,14 @@ import App from './App'
 import '@fontsource-variable/archivo/wdth.css'
 import './index.css'
 
+// After a new version is deployed, a page that is already open may ask for a file that no
+// longer exists. Reload once to pick up the new version instead of showing a blank screen.
+window.addEventListener('vite:preloadError', (e) => {
+  const key = 'uga-arena-reloaded-at'
+  const last = Number(sessionStorage.getItem(key) ?? 0)
+  if (Date.now() - last > 60_000) { e.preventDefault(); sessionStorage.setItem(key, String(Date.now())); location.reload() }
+})
+
 const qc = new QueryClient({ defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false, staleTime: 30_000 } } })
 
 function NotConfigured() {
