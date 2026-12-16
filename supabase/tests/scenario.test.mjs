@@ -206,6 +206,25 @@ await step('delivery deducts stock and records cost of goods', async () => {
   assert.deepEqual([v.stock_qty, v.reserved_qty], [8, 0])
 })
 
+// --- admin-created logins and passwords -----------------------------------------------
+await step('admins create ready-to-use logins and set passwords', async () => {
+  const staffRole = (await db.query(`select id from system_roles where key = 'staff'`)).rows[0].id
+  const id = await one(SA, `select admin_create_user('new.person@test.lk','Welcome2026x','New Person','new.person',null,$1,null,true)`, [staffRole])
+  const u = (await db.query(`select status, must_change_password from users where id = $1`, [id])).rows[0]
+  assert.deepEqual([u.status, u.must_change_password], ['active', true])
+  const au = (await db.query(`select email_confirmed_at is not null ok, encrypted_password = extensions.crypt('Welcome2026x', encrypted_password) pw from auth.users where id = $1`, [id])).rows[0]
+  assert.deepEqual([au.ok, au.pw], [true, true])
+  assert.equal(Number((await db.query(`select count(*) n from auth.identities where user_id = $1`, [id])).rows[0].n), 1)
+  await rejects(as(SA, `select admin_create_user('new.person@test.lk','Welcome2026x','Dup','dup.person',null,$1,null,true)`, [staffRole]), /already exists/)
+  await rejects(as(SA, `select admin_create_user('x@test.lk','short1','X Y','xy.person',null,$1,null,true)`, [staffRole]), /at least 10/)
+  await rejects(as(E, `select admin_create_user('y@test.lk','Welcome2026x','Y Z','yz.person',null,$1,null,true)`, [staffRole]))
+  await as(SA, `select admin_set_password($1,'Another2026y',true)`, [id])
+  assert.equal((await db.query(`select encrypted_password = extensions.crypt('Another2026y', encrypted_password) ok from auth.users where id = $1`, [id])).rows[0].ok, true)
+  await rejects(as(E, `select admin_set_password($1,'Another2026y',true)`, [id]))
+  await as(id, `select password_changed()`)
+  assert.equal((await db.query(`select must_change_password m from users where id = $1`, [id])).rows[0].m, false)
+})
+
 // --- reports --------------------------------------------------------------------------
 await step('finance summary keeps ledgers separate and counts merchandise once', async () => {
   const s = await one(SA, `select finance_summary($1::date - 30, $1::date + 1, null)`, [today])

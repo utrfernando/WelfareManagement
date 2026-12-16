@@ -1,15 +1,17 @@
 import { useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Pencil } from 'lucide-react'
+import { KeyRound, Mail, Pencil } from 'lucide-react'
+import { toast } from 'sonner'
 import { useAuth } from '@/lib/auth'
 import { rpc, supabase, unwrap } from '@/lib/supabase'
 import { useAction } from '@/lib/hooks'
 import { ACTIONS, EVENT_PERMISSIONS, MODULES } from '@/lib/permissions'
 import { BackLink } from '@/layouts/AdminLayout'
 import { Avatar, Badge, Button, Card, CardBody, CardHeader, Checkbox, DescList, Dialog, EmptyState, Field, Input, LoadingBlock, Notice, PageHeader, Select, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui'
-import { fmtDateTime, titleCase } from '@/lib/utils'
+import { errMsg, fmtDateTime, titleCase } from '@/lib/utils'
 import { UserDialog, useUsersData, type UserRow } from './Users'
+import { LoginDetailsDialog, sendResetLink, SetPasswordDialog, type LoginDetails } from '@/components/UserPasswords'
 
 export default function UserProfile() {
   const { id } = useParams()
@@ -17,6 +19,8 @@ export default function UserProfile() {
   const { users, roles, positionsByMember } = useUsersData()
   const u = users.data?.find((x) => x.id === id)
   const [editing, setEditing] = useState(false)
+  const [settingPw, setSettingPw] = useState(false)
+  const [details, setDetails] = useState<LoginDetails | null>(null)
   const effective = useQuery({ enabled: !!id, queryKey: ['effective', id], queryFn: () => rpc<string[]>('user_effective_permissions', { p_user: id }) })
   const activity = useQuery({ enabled: !!id, queryKey: ['activity', id], queryFn: async () =>
     unwrap(await supabase.from('audit_logs').select('id, action, entity_type, entity_id, summary, created_at, user_id').or(`user_id.eq.${id},entity_id.eq.${id}`).order('created_at', { ascending: false }).limit(100)) })
@@ -31,7 +35,11 @@ export default function UserProfile() {
     <div>
       <PageHeader back={<BackLink to="/admin/users" label="Users" />} title={
         <span className="flex items-center gap-3"><Avatar name={u.full_name} url={u.avatar_url} size={48} />{u.full_name}</span>}
-        actions={canEdit && <Button variant="outline" onClick={() => setEditing(true)}><Pencil />Edit</Button>} />
+        actions={<div className="flex flex-wrap gap-2">
+          {can('user_management', 'edit') && (isSuperAdmin || (u.system_roles?.level ?? 3) > 2 || u.id === staff?.id) && <>
+            <Button variant="outline" onClick={() => setSettingPw(true)}><KeyRound />Set password</Button>
+            <Button variant="outline" onClick={async () => { try { await sendResetLink(u); toast.success('Reset link sent to ' + u.email) } catch (e) { toast.error(errMsg(e)) } }}><Mail />Email reset link</Button></>}
+          {canEdit && <Button variant="outline" onClick={() => setEditing(true)}><Pencil />Edit</Button>}</div>} />
       <Tabs defaultValue="profile">
         <TabsList>
           <TabsTrigger value="profile">Profile</TabsTrigger>
@@ -75,6 +83,8 @@ export default function UserProfile() {
         </TabsContent>
       </Tabs>
       {editing && <UserDialog user={u as UserRow} roles={roles.data ?? []} onClose={() => setEditing(false)} />}
+      {settingPw && <SetPasswordDialog user={u} onClose={() => setSettingPw(false)} onDone={(d) => { setSettingPw(false); setDetails(d) }} />}
+      {details && <LoginDetailsDialog details={details} onClose={() => setDetails(null)} />}
     </div>
   )
 }

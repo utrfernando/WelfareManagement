@@ -7,6 +7,7 @@ export type StaffUser = {
   id: string; username: string; full_name: string; email: string; contact_number: string | null
   avatar_url: string | null; status: 'pending' | 'active' | 'inactive'; welfare_member_id: string | null
   role_key: string; role_name: string; role_level: number
+  must_change_password?: boolean
 }
 export type Customer = {
   id: string; customer_no: string; full_name: string; email: string; phone: string | null; address: string | null

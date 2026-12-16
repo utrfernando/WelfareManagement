@@ -9,6 +9,7 @@ import { useAuth } from '@/lib/auth'
 import { supabase, rpc } from '@/lib/supabase'
 import { Avatar, Dropdown } from '@/components/ui'
 import { Logo } from '@/components/Logo'
+import { ChangePasswordGate } from '@/components/UserPasswords'
 import { cn } from '@/lib/utils'
 import { useOrgName } from '@/lib/hooks'
 
@@ -175,6 +176,7 @@ export default function AdminLayout() {
           ]} />
       </header>
       <main key={loc.pathname} className="mx-auto max-w-7xl animate-fade-in px-4 py-6 sm:px-8 lg:pt-8 lg:pb-12 print:max-w-none print:animate-none print:p-0"><Outlet /></main>
+      <ChangePasswordGate />
     </div>
   )
 }

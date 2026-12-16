@@ -4,9 +4,10 @@ import { useQuery } from '@tanstack/react-query'
 import { MoreHorizontal, Plus, ShieldCheck } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuth } from '@/lib/auth'
-import { isolatedClient, rpc, supabase, unwrap } from '@/lib/supabase'
+import { rpc, supabase, unwrap } from '@/lib/supabase'
+import { generatePassword, LoginDetailsDialog, PasswordField, passwordProblem, sendResetLink, SetPasswordDialog, type LoginDetails } from '@/components/UserPasswords'
 import { useAction } from '@/lib/hooks'
-import { Avatar, Badge, Button, Card, DataTable, Dialog, Dropdown, Field, Input, Notice, PageHeader, Select, StatusBadge, Tabs, TabsList, TabsTrigger, useConfirm, type Column } from '@/components/ui'
+import { Avatar, Badge, Button, Card, Checkbox, DataTable, Dialog, Dropdown, Field, Input, Notice, PageHeader, Select, StatusBadge, Tabs, TabsList, TabsTrigger, useConfirm, type Column } from '@/components/ui'
 import { errMsg, fmtDateTime } from '@/lib/utils'
 
 export type UserRow = {
@@ -39,6 +40,8 @@ export default function Users() {
   const [tab, setTab] = useState('admins')
   const [position, setPosition] = useState('')
   const [editing, setEditing] = useState<UserRow | 'new' | null>(null)
+  const [settingPw, setSettingPw] = useState<UserRow | null>(null)
+  const [details, setDetails] = useState<LoginDetails | null>(null)
   const posMap = positionsByMember.data ?? new Map<string, string[]>()
   const allPositions = useMemo(() => [...new Set([...posMap.values()].flat())].sort(), [posMap])
 
@@ -58,14 +61,10 @@ export default function Users() {
     p_member_id: a.u.welfare_member_id, p_status: a.status, p_avatar_url: null }), { success: 'Account updated', invalidate: [['users']] })
 
   async function resetPassword(u: UserRow) {
-    if (!(await confirm({ title: `Send a password reset email to ${u.email}?`, confirmLabel: 'Send' }))) return
-    try {
-      await rpc('log_password_reset', { p_user: u.id })
-      const { error } = await supabase.auth.resetPasswordForEmail(u.email, { redirectTo: `${location.origin}/admin/reset-password` })
-      if (error) throw error
-      toast.success('Reset email sent')
-    } catch (e) { toast.error(errMsg(e)) }
+    if (!(await confirm({ title: `Email a password reset link to ${u.email}?`, description: 'They choose their own password from the link. The email comes from UGA Arena and only a few can be sent per hour.', confirmLabel: 'Send link' }))) return
+    try { await sendResetLink(u); toast.success('Reset link sent') } catch (e) { toast.error(errMsg(e)) }
   }
+  const canPw = (u: UserRow) => can('user_management', 'edit') && (u.id === staff?.id || isSuperAdmin || (u.system_roles?.level ?? 3) > 2)
 
   const editable = (u: UserRow) => can('user_management', 'edit') && u.id !== staff?.id && (isSuperAdmin || (u.system_roles?.level ?? 3) > 2)
   const cols: Column<UserRow>[] = [
@@ -83,7 +82,8 @@ export default function Users() {
         <Dropdown trigger={<Button size="icon" variant="ghost" aria-label="Actions"><MoreHorizontal /></Button>} items={[
           { label: 'View profile & activity', onSelect: () => nav(`/admin/users/${u.id}`) },
           { label: 'Edit / assign role', onSelect: () => setEditing(u), hidden: !editable(u) },
-          { label: 'Send password reset', onSelect: () => resetPassword(u), hidden: !can('user_management', 'edit') || (u.system_roles?.key === 'super_admin' && !isSuperAdmin) },
+          { label: 'Set password…', onSelect: () => setSettingPw(u), hidden: !canPw(u) },
+          { label: 'Email a password reset link', onSelect: () => resetPassword(u), hidden: !can('user_management', 'edit') || (u.system_roles?.key === 'super_admin' && !isSuperAdmin) },
           { label: 'Activate', onSelect: () => setStatus.mutate({ u, status: 'active' }), hidden: !editable(u) || u.status === 'active' },
           { label: 'Deactivate', danger: true, hidden: !editable(u) || u.status === 'inactive' || !can('user_management', 'delete') || u.system_roles?.key === 'super_admin',
             onSelect: async () => { if (await confirm({ title: `Deactivate ${u.full_name}?`, description: 'They will be signed out of all features immediately. History is kept.', destructive: true, confirmLabel: 'Deactivate' })) setStatus.mutate({ u, status: 'inactive' }) } },
@@ -113,29 +113,31 @@ export default function Users() {
           toolbar={<Select className="w-auto" value={position} onChange={(e) => setPosition(e.target.value)} aria-label="Filter by position">
             <option value="">All positions</option>{allPositions.map((p) => <option key={p}>{p}</option>)}</Select>} />
       </Card>
-      {editing && <UserDialog user={editing === 'new' ? null : editing} roles={roles.data ?? []} onClose={() => setEditing(null)} />}
+      {editing && <UserDialog user={editing === 'new' ? null : editing} roles={roles.data ?? []} onClose={() => setEditing(null)} onCreated={setDetails} />}
+      {settingPw && <SetPasswordDialog user={settingPw} onClose={() => setSettingPw(null)} onDone={(d) => { setSettingPw(null); setDetails(d) }} />}
+      {details && <LoginDetailsDialog details={details} onClose={() => setDetails(null)} />}
     </div>
   )
 }
 
-export function UserDialog({ user, roles, onClose }: { user: UserRow | null; roles: Role[]; onClose: () => void }) {
+export function UserDialog({ user, roles, onClose, onCreated }: { user: UserRow | null; roles: Role[]; onClose: () => void; onCreated?: (d: LoginDetails) => void }) {
   const { isSuperAdmin } = useAuth()
   const members = useQuery({ queryKey: ['members-active'], queryFn: async () => unwrap(await supabase.from('welfare_members').select('id, full_name, member_no, department').eq('status', 'active').order('full_name')) })
   const assignable = roles.filter((r) => r.is_active && r.key !== 'super_admin' && (isSuperAdmin || r.level > 2))
+  const [pw, setPw] = useState(() => generatePassword())
+  const [mustChange, setMustChange] = useState(true)
   const save = useAction(async (f: Record<string, string>) => {
-    let id = user?.id
     if (!user) {
-      if (f.password!.length < 10) throw new Error('Temporary password must be at least 10 characters')
-      if (!(await rpc<boolean>('username_available', { p_username: f.username }))) throw new Error('That username is taken')
-      const { data, error } = await isolatedClient().auth.signUp({ email: f.email!.trim(), password: f.password!,
-        options: { data: { account_type: 'staff', full_name: f.full_name, username: f.username, contact_number: f.contact }, emailRedirectTo: `${location.origin}/admin/login` } })
-      if (error) throw error
-      if (!data.user || data.user.identities?.length === 0) throw new Error('An account with this email already exists')
-      id = data.user.id
+      const problem = passwordProblem(pw); if (problem) throw new Error(problem)
+      // created directly in the database: ready to sign in, no confirmation email needed
+      await rpc('admin_create_user', { p_email: f.email!.trim(), p_password: pw, p_full_name: f.full_name, p_username: f.username, p_contact: f.contact || null,
+        p_role_id: f.role, p_member_id: f.member || null, p_must_change: mustChange })
+      onCreated?.({ full_name: f.full_name!.trim(), username: f.username!.trim().toLowerCase(), email: f.email!.trim().toLowerCase(), password: pw, mustChange })
+      return
     }
-    await rpc('admin_update_user', { p_user: id, p_full_name: f.full_name, p_username: f.username, p_contact: f.contact || null, p_role_id: f.role,
+    await rpc('admin_update_user', { p_user: user.id, p_full_name: f.full_name, p_username: f.username, p_contact: f.contact || null, p_role_id: f.role,
       p_member_id: f.member || null, p_status: f.status, p_avatar_url: null })
-  }, { success: user ? 'User updated' : 'User created. They may need to confirm their email before signing in.', invalidate: [['users']], onDone: onClose })
+  }, { success: user ? 'User updated' : 'User created. They can sign in straight away.', invalidate: [['users']], onDone: onClose })
 
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()} title={user ? `Edit ${user.full_name}` : 'Add user'} wide
@@ -144,7 +146,8 @@ export function UserDialog({ user, roles, onClose }: { user: UserRow | null; rol
         <Field label="Full name" required><Input name="full_name" defaultValue={user?.full_name} required minLength={2} /></Field>
         <Field label="Username" required><Input name="username" defaultValue={user?.username} required pattern="[A-Za-z0-9._\-]{3,32}" /></Field>
         {!user && <Field label="Email" required><Input name="email" type="email" required /></Field>}
-        {!user && <Field label="Temporary password" required hint="Share securely; ask them to change it"><Input name="password" type="text" required minLength={10} autoComplete="off" /></Field>}
+        {!user && <div className="sm:col-span-2 space-y-2"><PasswordField value={pw} onChange={setPw} label="Password" />
+          <Checkbox label="Ask them to choose their own password when they first sign in (recommended)" checked={mustChange} onChange={(e) => setMustChange(e.target.checked)} /></div>}
         <Field label="Contact number"><Input name="contact" defaultValue={user?.contact_number ?? ''} /></Field>
         <Field label="System role" required hint={isSuperAdmin ? undefined : 'Only the Super Admin can create administrators'}>
           <Select name="role" defaultValue={user?.system_role_id ?? assignable.find((r) => r.key === 'staff')?.id} required>
@@ -157,8 +160,8 @@ export function UserDialog({ user, roles, onClose }: { user: UserRow | null; rol
             {(members.data ?? []).map((m) => <option key={m.id} value={m.id}>{m.full_name} · {m.member_no}</option>)}
           </Select>
         </Field>
-        <Field label="Account status"><Select name="status" defaultValue={user?.status === 'pending' ? 'active' : user?.status ?? 'active'}>
-          <option value="active">Active</option><option value="pending">Pending</option><option value="inactive">Inactive</option></Select></Field>
+        {user && <Field label="Account status"><Select name="status" defaultValue={user.status === 'pending' ? 'active' : user.status}>
+          <option value="active">Active</option><option value="pending">Pending</option><option value="inactive">Inactive</option></Select></Field>}
         <div className="sm:col-span-2"><Notice>Welfare positions are assigned in <b>Annual Committees</b>. Event-specific access is set by the Super Admin in <b>Access Control → Event access</b>.</Notice></div>
       </form>
     </Dialog>

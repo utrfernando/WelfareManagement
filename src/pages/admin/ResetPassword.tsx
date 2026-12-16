@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
-import { supabase } from '@/lib/supabase'
+import { rpc, supabase } from '@/lib/supabase'
 import { Button, Card, Field, Input } from '@/components/ui'
 
 export default function ResetPassword() {
@@ -17,6 +17,7 @@ export default function ResetPassword() {
     const { error } = await supabase.auth.updateUser({ password: p1 })
     setBusy(false)
     if (error) return toast.error(error.message)
+    await rpc('password_changed').catch(() => {}) // staff only; customers have no staff profile
     toast.success('Password updated')
     nav('/admin')
   }
