@@ -20,7 +20,7 @@ export type Role = { id: string; key: string; name: string; level: number; is_ac
 
 export function useUsersData() {
   const users = useQuery({ queryKey: ['users'], queryFn: async () =>
-    unwrap(await supabase.from('users').select('*, system_roles(key,name,level), welfare_members(full_name, member_no)').order('full_name')) as unknown as UserRow[] })
+    unwrap(await supabase.from('users').select('*, system_roles(key,name,level), welfare_members!users_welfare_member_id_fkey(full_name, member_no)').order('full_name')) as unknown as UserRow[] })
   const roles = useQuery({ queryKey: ['roles'], queryFn: async () => unwrap(await supabase.from('system_roles').select('*').order('level').order('name')) as Role[] })
   const positionsByMember = useQuery({ queryKey: ['active-positions-by-member'], queryFn: async () => {
     const rows = unwrap(await supabase.from('committee_assignments').select('member_id, is_active, welfare_positions(name), committee_terms!inner(status)').eq('committee_terms.status', 'active').eq('is_active', true)) as unknown as
