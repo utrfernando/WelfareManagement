@@ -14,12 +14,15 @@ export type Txn = {
   id: string; txn_no: string; kind: 'income' | 'expense'; category_id: string; event_id: string | null; amount: number; date: string
   description: string; payment_method: string; reference: string | null; doc: string | null; status: string; by: string
   vendor?: string | null; reviewed_by?: string | null; approved_by?: string | null; remarks: string | null; correction_of: string | null; correction_reason: string | null
-  transaction_categories?: { name: string; ledger: string } | null; events?: { name: string; kind: string; coordinator_id: string | null } | null
+  transaction_categories?: { name: string; ledger: string; is_company_funding?: boolean } | null; events?: { name: string; kind: string; coordinator_id: string | null } | null
   submitter?: { full_name: string } | null
 }
 
-const SEL_INC = '*, transaction_categories(name, ledger), events(name, kind, coordinator_id), submitter:users!income_transactions_recorded_by_fkey(full_name)'
-const SEL_EXP = '*, transaction_categories(name, ledger), events(name, kind, coordinator_id), submitter:users!expense_transactions_submitted_by_fkey(full_name)'
+const SEL_INC = '*, transaction_categories(*), events(name, kind, coordinator_id), submitter:users!income_transactions_recorded_by_fkey(full_name)'
+const SEL_EXP = '*, transaction_categories(*), events(name, kind, coordinator_id), submitter:users!expense_transactions_submitted_by_fkey(full_name)'
+
+/** Money the company gave for welfare costs: shown apart from the fund's own income. */
+export const isCompanyFunds = (t: Pick<Txn, 'kind' | 'transaction_categories'>) => t.kind === 'income' && !!t.transaction_categories?.is_company_funding
 
 /** Load income + expenses the user can see (RLS filters rows), normalised to one shape. */
 export function useTransactions(filter: { eventId?: string | null; kind?: 'income' | 'expense' } = {}) {
@@ -44,7 +47,7 @@ export function useTransactions(filter: { eventId?: string | null; kind?: 'incom
 
 export const txnColumns = (opts: { showEvent?: boolean } = {}): Column<Txn>[] => [
   { key: 'no', header: 'Transaction', sortValue: (t) => t.txn_no, cell: (t) => <div><p className="font-medium">{t.txn_no}</p><p className="text-xs text-stone-500">{fmtDate(t.date)}</p></div> },
-  { key: 'type', header: 'Type', cell: (t) => <Badge tone={t.kind === 'income' ? 'green' : 'red'}>{t.kind}</Badge> },
+  { key: 'type', header: 'Type', cell: (t) => isCompanyFunds(t) ? <Badge tone="blue">company funds</Badge> : <Badge tone={t.kind === 'income' ? 'green' : 'red'}>{t.kind}</Badge> },
   { key: 'cat', header: 'Category', sortValue: (t) => t.transaction_categories?.name ?? '', cell: (t) => <div><p>{t.transaction_categories?.name}</p><p className="max-w-56 truncate text-xs text-stone-500">{t.description}</p></div> },
   ...(opts.showEvent ? [{ key: 'ev', header: 'Event', hideOnMobile: true, cell: (t: Txn) => t.events?.name ?? <span className="text-stone-400">General</span> }] : []),
   { key: 'by', header: 'Recorded by', hideOnMobile: true, cell: (t) => <span className="text-xs">{t.submitter?.full_name}</span> },

@@ -9,11 +9,11 @@ import { exportExcel, exportPdf, type ExportSection } from '@/lib/export'
 import { Button, Card, CardBody, CardHeader, DataTable, LoadingBlock, Notice, PageHeader, Select, StatCard, Tabs, TabsContent, TabsList, TabsTrigger, type Column } from '@/components/ui'
 import { Donut, GroupedBars, IncomeExpenseLine } from '@/components/charts'
 import { PeriodFilter, usePeriod } from '@/components/PeriodFilter'
-import { PAYMENT_METHODS, useTransactions, type Txn } from '@/components/finance'
+import { isCompanyFunds, PAYMENT_METHODS, useTransactions, type Txn } from '@/components/finance'
 import { errMsg, fmtDate, money, titleCase } from '@/lib/utils'
-import type { FinanceSummary } from './Dashboard'
+import { EVENT_BARS, type FinanceSummary } from './Dashboard'
 
-type EvFin = { event_id: string; name: string; kind: string; status: string; start_date: string; budget: number; expected_income: number; income: number; expenses: number; pending_expenses: number; remaining_budget: number; surplus: number }
+type EvFin = { event_id: string; name: string; kind: string; status: string; start_date: string; budget: number; expected_income: number; income: number; company?: number; welfare_cost?: number; expenses: number; pending_expenses: number; remaining_budget: number; surplus: number }
 type Merch = { product_id: string; code: string; name: string; category: string; qty_sold: number; gross: number; discounts: number; net: number; cogs: number; stock_on_hand: number; stock_value: number }
 
 export default function Reports() {
@@ -25,7 +25,7 @@ export default function Reports() {
   const cats = useCategories()
   const evId = f.event && f.event !== 'general' ? f.event : null
   const summary = useQuery({ queryKey: ['fin-summary', period.from, period.to, evId], queryFn: () => rpc<FinanceSummary>('finance_summary', { p_from: period.from, p_to: period.to, p_event: evId }) })
-  const trend = useQuery({ queryKey: ['trend', period.from, period.to], queryFn: () => rpc<{ month: string; income: number; expenses: number; merchandise: number }[]>('monthly_trend', { p_from: period.from, p_to: period.to }) })
+  const trend = useQuery({ queryKey: ['trend', period.from, period.to], queryFn: () => rpc<{ month: string; income: number; company?: number; expenses: number; merchandise: number }[]>('monthly_trend', { p_from: period.from, p_to: period.to }) })
   const evFin = useQuery({ queryKey: ['event-fin', period.from, period.to], queryFn: () => rpc<EvFin[]>('event_financials', { p_from: period.from, p_to: period.to }) })
   const merch = useQuery({ queryKey: ['merch-perf', period.from, period.to], queryFn: () => rpc<Merch[]>('merchandise_performance', { p_from: period.from, p_to: period.to }) })
   const txq = useTransactions()
@@ -38,10 +38,11 @@ export default function Reports() {
     return [
       ['INCOME', ''], ['Event income', money(s.income.event)], ['General welfare income', money(s.income.general)], ['Membership income', money(s.income.membership)],
       ['Merchandise gross sales', money(s.merchandise.gross_sales)], ['Less: discounts', `(${money(s.merchandise.discounts)})`], ['Less: refunds', `(${money(s.merchandise.refunds)})`],
-      ['Merchandise net sales', money(s.merchandise.net_sales)], ['Total income', money(s.total_income)], ['', ''],
+      ['Merchandise net sales', money(s.merchandise.net_sales)], ['Total welfare income', money(s.total_income)], ['', ''],
+      ['COMPANY FUNDS (not income)', ''], ['Paid by the company for welfare costs', money(s.company_funding ?? 0)], ['', ''],
       ['EXPENSES', ''], ['Event expenses', money(s.expenses.event)], ['General welfare expenses', money(s.expenses.general)],
-      ['Merchandise operating expenses', money(s.expenses.merchandise_operating)], ['Merchandise stock purchases', money(s.expenses.inventory_purchase)], ['Total expenses', money(s.total_expenses)], ['', ''],
-      ['Net result (cash basis)', money(s.net_result)], ['Available balance at period end', money(s.cash_balance)], ['', ''],
+      ['Merchandise operating expenses', money(s.expenses.merchandise_operating)], ['Merchandise stock purchases', money(s.expenses.inventory_purchase)], ['Total expenses', money(s.total_expenses)], ['Expenses after company funds', money(s.welfare_cost ?? s.total_expenses)], ['', ''],
+      ['Net result (income + company funds - expenses)', money(s.net_result)], ['Available balance at period end', money(s.cash_balance)], ['', ''],
       ['MERCHANDISE TRADING', ''], ['Net sales', money(s.merchandise.net_sales)], ['Cost of goods sold (delivered)', `(${money(s.merchandise.cogs)})`],
       ['Gross profit', money(s.merchandise.gross_profit)], ['Operating profit after merchandise expenses', money(s.merchandise.operating_profit)],
       ['Pending expenses (not in totals)', money(s.pending_expenses.amount)],
@@ -51,14 +52,14 @@ export default function Reports() {
     { header: 'Description', key: 'description', width: 30 }, { header: 'Method', key: 'payment_method' }, { header: 'Status', key: 'status' }, { header: 'Amount', key: 'amount', money: true }]
   const txRows = (list: Txn[]) => list.map((t) => ({ ...t, event: t.events?.name ?? 'General', cat: t.transaction_categories?.name }))
   function bucket(list: Txn[], fmt: (d: string) => string) {
-    const m = new Map<string, { period: string; income: number; expenses: number }>()
+    const m = new Map<string, { period: string; income: number; company: number; expenses: number }>()
     list.filter((t) => t.status === 'approved').forEach((t) => {
-      const k = fmt(t.date); const r = m.get(k) ?? { period: k, income: 0, expenses: 0 }
-      if (t.kind === 'income') r.income += Number(t.amount); else r.expenses += Number(t.amount); m.set(k, r)
+      const k = fmt(t.date); const r = m.get(k) ?? { period: k, income: 0, company: 0, expenses: 0 }
+      if (isCompanyFunds(t)) r.company += Number(t.amount); else if (t.kind === 'income') r.income += Number(t.amount); else r.expenses += Number(t.amount); m.set(k, r)
     })
-    return [...m.values()].sort((a, b) => a.period.localeCompare(b.period)).map((r) => ({ ...r, net: r.income - r.expenses }))
+    return [...m.values()].sort((a, b) => a.period.localeCompare(b.period)).map((r) => ({ ...r, net: r.income + r.company - r.expenses }))
   }
-  const bucketCols = [{ header: 'Period', key: 'period' }, { header: 'Income', key: 'income', money: true }, { header: 'Expenses', key: 'expenses', money: true }, { header: 'Net', key: 'net', money: true }]
+  const bucketCols = [{ header: 'Period', key: 'period' }, { header: 'Welfare income', key: 'income', money: true }, { header: 'Company funds', key: 'company', money: true }, { header: 'Expenses', key: 'expenses', money: true }, { header: 'Net', key: 'net', money: true }]
 
   const REPORTS: { key: string; label: string; module: string; build: () => { sections: ExportSection[]; summary?: [string, string][] } }[] = [
     { key: 'statement', label: 'Welfare financial statement', module: 'reports', build: () => ({ summary: statementRows(), sections: [] }) },
@@ -66,16 +67,17 @@ export default function Reports() {
     { key: 'monthly', label: 'Monthly financial report', module: 'reports', build: () => ({ sections: [{ heading: 'Monthly', columns: bucketCols, rows: bucket(txns, (d) => d.slice(0, 7)) }] }) },
     { key: 'annual', label: 'Annual financial report', module: 'reports', build: () => ({ summary: statementRows(), sections: [{ heading: 'By year', columns: bucketCols, rows: bucket(txns, (d) => d.slice(0, 4)) }, { heading: 'By month', columns: bucketCols, rows: bucket(txns, (d) => d.slice(0, 7)) }] }) },
     { key: 'events', label: 'Event-wise financial report', module: 'reports', build: () => ({ sections: [{ heading: 'Events', rows: evFin.data ?? [], columns: [{ header: 'Event', key: 'name', width: 26 }, { header: 'Start', key: 'start_date' },
-      { header: 'Budget', key: 'budget', money: true }, { header: 'Income', key: 'income', money: true }, { header: 'Expenses', key: 'expenses', money: true }, { header: 'Remaining budget', key: 'remaining_budget', money: true }, { header: 'Surplus/deficit', key: 'surplus', money: true }] }] }) },
+      { header: 'Budget', key: 'budget', money: true }, { header: 'Welfare income', key: 'income', money: true }, { header: 'Company funds', key: 'company', money: true }, { header: 'Expenses', key: 'expenses', money: true }, { header: 'Cost to welfare', key: 'welfare_cost', money: true }, { header: 'Remaining budget', key: 'remaining_budget', money: true }, { header: 'Surplus/deficit', key: 'surplus', money: true }] }] }) },
     { key: 'budget', label: 'Budget vs actual expenditure', module: 'reports', build: () => ({ sections: [{ heading: 'Budget vs actual', rows: (evFin.data ?? []).map((e) => ({ ...e, used: e.budget > 0 ? `${((100 * e.expenses) / e.budget).toFixed(1)}%` : 'n/a' })),
       columns: [{ header: 'Event', key: 'name', width: 26 }, { header: 'Budget', key: 'budget', money: true }, { header: 'Actual', key: 'expenses', money: true }, { header: 'Pending', key: 'pending_expenses', money: true }, { header: 'Remaining', key: 'remaining_budget', money: true }, { header: 'Used', key: 'used' }] }] }) },
-    { key: 'income', label: 'Income report', module: 'reports', build: () => ({ sections: [{ heading: 'Income', columns: txCols, rows: txRows(txns.filter((t) => t.kind === 'income')) }] }) },
+    { key: 'income', label: 'Income report', module: 'reports', build: () => ({ sections: [{ heading: 'Welfare income', columns: txCols, rows: txRows(txns.filter((t) => t.kind === 'income' && !isCompanyFunds(t))) },
+      { heading: 'Company funds (not income)', columns: txCols, rows: txRows(txns.filter(isCompanyFunds)) }] }) },
     { key: 'expense', label: 'Expense report', module: 'reports', build: () => ({ sections: [{ heading: 'Expenses', columns: txCols, rows: txRows(txns.filter((t) => t.kind === 'expense')) }] }) },
     { key: 'membership', label: 'Membership income report', module: 'reports', build: () => ({ sections: [{ heading: 'Membership income', columns: txCols, rows: txRows(txns.filter((t) => t.kind === 'income' && t.transaction_categories?.ledger === 'membership')) }] }) },
     { key: 'merch', label: 'Merchandise sales report', module: 'reports', build: () => ({ summary: s ? [['Gross sales', money(s.merchandise.gross_sales)], ['Discounts', money(s.merchandise.discounts)], ['Refunds', money(s.merchandise.refunds)], ['Net sales', money(s.merchandise.net_sales)], ['COGS', money(s.merchandise.cogs)], ['Gross profit', money(s.merchandise.gross_profit)]] : [],
       sections: [{ heading: 'Products', rows: merch.data ?? [], columns: [{ header: 'Code', key: 'code' }, { header: 'Product', key: 'name', width: 26 }, { header: 'Category', key: 'category' }, { header: 'Qty sold', key: 'qty_sold' },
         { header: 'Gross', key: 'gross', money: true }, { header: 'Discounts', key: 'discounts', money: true }, { header: 'Net', key: 'net', money: true }, { header: 'COGS', key: 'cogs', money: true }, { header: 'Stock value', key: 'stock_value', money: true }] }] }) },
-    { key: 'pl', label: 'Profit and loss report', module: 'reports', build: () => ({ summary: statementRows(), sections: [{ heading: 'Events', rows: evFin.data ?? [], columns: [{ header: 'Event', key: 'name', width: 26 }, { header: 'Income', key: 'income', money: true }, { header: 'Expenses', key: 'expenses', money: true }, { header: 'Surplus/deficit', key: 'surplus', money: true }] }] }) },
+    { key: 'pl', label: 'Profit and loss report', module: 'reports', build: () => ({ summary: statementRows(), sections: [{ heading: 'Events', rows: evFin.data ?? [], columns: [{ header: 'Event', key: 'name', width: 26 }, { header: 'Welfare income', key: 'income', money: true }, { header: 'Company funds', key: 'company', money: true }, { header: 'Expenses', key: 'expenses', money: true }, { header: 'Surplus/deficit', key: 'surplus', money: true }] }] }) },
   ]
   async function run(r: (typeof REPORTS)[number], kind: 'pdf' | 'xlsx') {
     try {
@@ -89,7 +91,8 @@ export default function Reports() {
 
   const evCols: Column<EvFin>[] = [
     { key: 'n', header: 'Event', cell: (e) => <b>{e.name}</b> }, { key: 'b', header: 'Budget', className: 'text-right', cell: (e) => <span className="num">{money(e.budget)}</span> },
-    { key: 'i', header: 'Income', className: 'text-right', cell: (e) => <span className="num">{money(e.income)}</span> }, { key: 'x', header: 'Expenses', className: 'text-right', cell: (e) => <span className="num">{money(e.expenses)}</span> },
+    { key: 'i', header: 'Welfare income', className: 'text-right', cell: (e) => <span className="num">{money(e.income)}</span> },
+    { key: 'co', header: 'Company funds', className: 'text-right', cell: (e) => <span className="num text-sky-800">{money(e.company ?? 0)}</span> }, { key: 'x', header: 'Expenses', className: 'text-right', cell: (e) => <span className="num">{money(e.expenses)}</span> },
     { key: 'r', header: 'Remaining', className: 'text-right', cell: (e) => <span className={`num ${e.remaining_budget < 0 ? 'text-red-600' : ''}`}>{money(e.remaining_budget)}</span> },
     { key: 's', header: 'Surplus', className: 'text-right', cell: (e) => <span className={`num font-medium ${e.surplus < 0 ? 'text-red-600' : 'text-brand-700'}`}>{money(e.surplus)}</span> },
   ]
@@ -109,9 +112,10 @@ export default function Reports() {
       </div><p className="mt-2 px-1 text-xs text-stone-500">The category, payment method and status filters apply to transaction lists and income/expense downloads. Statement totals always use approved records.</p></Card>
 
       {summary.isLoading ? <LoadingBlock /> : summary.error ? <Notice tone="warn">{errMsg(summary.error)}</Notice> : s && (
-        <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <StatCard label="Total income" value={money(s.total_income)} hint={`incl. merchandise net ${money(s.merchandise.net_sales)}`} />
-          <StatCard label="Total expenses" value={money(s.total_expenses)} tone="red" />
+        <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+          <StatCard label="Welfare income" value={money(s.total_income)} hint={`incl. merchandise net ${money(s.merchandise.net_sales)}`} />
+          <StatCard label="Company funds" value={money(s.company_funding ?? 0)} tone="blue" hint="Not counted as income" />
+          <StatCard label="Total expenses" value={money(s.total_expenses)} tone="red" hint={s.welfare_cost != null ? `${money(s.welfare_cost)} after company funds` : undefined} />
           <StatCard label="Net result" value={money(s.net_result)} tone={s.net_result < 0 ? 'red' : 'green'} />
           <StatCard label={evId ? 'Remaining budget' : 'Available balance'} value={money(evId ? s.remaining_budget : s.cash_balance)} tone="gold" />
         </div>
@@ -121,14 +125,14 @@ export default function Reports() {
           <TabsTrigger value="tx">Transactions ({txns.length})</TabsTrigger><TabsTrigger value="downloads">Downloads</TabsTrigger></TabsList>
         <TabsContent value="overview">
           <div className="grid gap-4 xl:grid-cols-3">
-            <Card className="xl:col-span-2"><CardHeader title="Monthly trend" /><CardBody><IncomeExpenseLine data={(trend.data ?? []).map((t) => ({ label: new Date(t.month).toLocaleDateString('en-GB', { month: 'short', year: '2-digit' }), income: Number(t.income), expenses: Number(t.expenses), merchandise: Number(t.merchandise) }))} /></CardBody></Card>
+            <Card className="xl:col-span-2"><CardHeader title="Monthly trend" /><CardBody><IncomeExpenseLine data={(trend.data ?? []).map((t) => ({ label: new Date(t.month).toLocaleDateString('en-GB', { month: 'short', year: '2-digit' }), income: Number(t.income), company: Number(t.company ?? 0), expenses: Number(t.expenses), merchandise: Number(t.merchandise) }))} /></CardBody></Card>
             <Card><CardHeader title="Expense mix" /><CardBody>{s && <Donut centerLabel="Expenses" data={[{ name: 'Event', value: Number(s.expenses.event) }, { name: 'General', value: Number(s.expenses.general) },
               { name: 'Merch. operating', value: Number(s.expenses.merchandise_operating) }, { name: 'Stock purchases', value: Number(s.expenses.inventory_purchase) }]} />}</CardBody></Card>
           </div>
         </TabsContent>
         <TabsContent value="events">
-          <Card className="mb-4"><CardBody><GroupedBars data={(evFin.data ?? []).map((e) => ({ label: e.name, budget: Number(e.budget), income: Number(e.income), expenses: Number(e.expenses) }))}
-            bars={[{ key: 'budget', name: 'Budget', color: '#d9d8d2' }, { key: 'income', name: 'Income', color: '#0f7745' }, { key: 'expenses', name: 'Expenses', color: '#ef4444' }]} /></CardBody></Card>
+          <Card className="mb-4"><CardBody><GroupedBars data={(evFin.data ?? []).map((e) => ({ label: e.name, budget: Number(e.budget), income: Number(e.income), company: Number(e.company ?? 0), expenses: Number(e.expenses) }))}
+            bars={EVENT_BARS} /></CardBody></Card>
           <Card><DataTable rows={evFin.data} columns={evCols} loading={evFin.isLoading} rowKey={(e) => e.event_id} /></Card>
         </TabsContent>
         <TabsContent value="merch"><Card><DataTable rows={merch.data} columns={mCols} loading={merch.isLoading} error={merch.error} rowKey={(m) => m.product_id} search={(m) => `${m.name} ${m.code}`} /></Card></TabsContent>

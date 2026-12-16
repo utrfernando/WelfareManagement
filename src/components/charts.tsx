@@ -15,9 +15,10 @@ const axis = { tick: { fontSize: 11, fill: MUTED, fontWeight: 500 }, axisLine: f
 const legend = { wrapperStyle: { fontSize: 12, fontWeight: 600, paddingTop: 10 }, iconType: 'circle' as const, iconSize: 9 }
 const grid = <CartesianGrid stroke="#0d0f0e" strokeOpacity={0.07} vertical={false} />
 
-export function IncomeExpenseLine({ data }: { data: { label: string; income: number; expenses: number; merchandise?: number }[] }) {
+export function IncomeExpenseLine({ data }: { data: { label: string; income: number; expenses: number; merchandise?: number; company?: number }[] }) {
   const series = [
-    { key: 'income', name: 'Income', color: '#0f7745' },
+    { key: 'income', name: 'Welfare income', color: '#0f7745' },
+    ...(data.some((d) => Number(d.company) > 0) ? [{ key: 'company', name: 'Company funds', color: '#0ea5e9' }] : []),
     { key: 'expenses', name: 'Expenses', color: '#ef4444' },
     ...(data[0]?.merchandise !== undefined ? [{ key: 'merchandise', name: 'Merchandise (net)', color: '#e9a90f' }] : []),
   ]

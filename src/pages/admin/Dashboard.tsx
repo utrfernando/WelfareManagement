@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { AlertTriangle, Banknote, CalendarClock, CalendarDays, ClipboardCheck, PiggyBank, ShoppingBag, TrendingDown, TrendingUp, Users } from 'lucide-react'
+import { AlertTriangle, Banknote, Building2, CalendarClock, CalendarDays, ClipboardCheck, PiggyBank, ShoppingBag, TrendingDown, TrendingUp, Users } from 'lucide-react'
 import { useAuth } from '@/lib/auth'
 import { rpc, supabase, unwrap } from '@/lib/supabase'
 import { Badge, Card, CardBody, CardHeader, EmptyState, LoadingBlock, StatCard, StatusBadge } from '@/components/ui'
@@ -9,13 +9,19 @@ import { PeriodFilter, usePeriod } from '@/components/PeriodFilter'
 import { fmtDate, money } from '@/lib/utils'
 
 export type FinanceSummary = {
-  income: { event: number; general: number; membership: number; total: number }
+  income: { event: number; general: number; membership: number; company?: number; total: number }
   expenses: { event: number; general: number; merchandise_operating: number; inventory_purchase: number; total: number }
   merchandise: { gross_sales: number; discounts: number; refunds: number; net_sales: number; cogs: number; gross_profit: number; operating_profit: number; orders: number }
   pending_expenses: { count: number; amount: number; reviewed: number }
   total_income: number; total_expenses: number; net_result: number; cash_balance: number | null
+  /** money the company gave; not counted in total_income (absent until migration 0014 runs) */
+  company_funding?: number; welfare_cost?: number
   budget?: number; remaining_budget?: number; budget_used_pct?: number | null; sponsors?: number; sponsor_pledged?: number; participants?: number; expected_income?: number
 }
+
+/** Bars for event charts: company funds sit apart from the event's own income */
+export const EVENT_BARS = [{ key: 'budget', name: 'Budget', color: '#d9d8d2' }, { key: 'company', name: 'Company funds', color: '#0ea5e9' },
+  { key: 'income', name: 'Welfare income', color: '#0f7745' }, { key: 'expenses', name: 'Expenses', color: '#ef4444' }]
 
 function greeting() {
   const h = new Date().getHours()
@@ -34,9 +40,9 @@ export default function Dashboard() {
   const summary = useQuery({ enabled: finance, queryKey: ['fin-summary', period.from, period.to],
     queryFn: () => rpc<FinanceSummary>('finance_summary', { p_from: period.from, p_to: period.to, p_event: null }) })
   const trend = useQuery({ enabled: finance, queryKey: ['trend', period.from, period.to],
-    queryFn: () => rpc<{ month: string; income: number; expenses: number; merchandise: number }[]>('monthly_trend', { p_from: period.from, p_to: period.to }) })
+    queryFn: () => rpc<{ month: string; income: number; company?: number; expenses: number; merchandise: number }[]>('monthly_trend', { p_from: period.from, p_to: period.to }) })
   const evFin = useQuery({ enabled: finance, queryKey: ['event-fin', period.from, period.to],
-    queryFn: () => rpc<{ event_id: string; name: string; income: number; expenses: number; budget: number }[]>('event_financials', { p_from: period.from, p_to: period.to }) })
+    queryFn: () => rpc<{ event_id: string; name: string; income: number; company?: number; expenses: number; budget: number }[]>('event_financials', { p_from: period.from, p_to: period.to }) })
   const merch = useQuery({ enabled: canAny(['reports', 'view'], ['merchandise', 'view']), queryKey: ['merch-perf', period.from, period.to],
     queryFn: () => rpc<{ name: string; net: number; cogs: number; qty_sold: number }[]>('merchandise_performance', { p_from: period.from, p_to: period.to }) })
   const upcoming = useQuery({ queryKey: ['upcoming-events'], queryFn: async () =>
@@ -76,9 +82,11 @@ export default function Dashboard() {
       </section>
 
       {finance && (
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <StatCard label="Total welfare income" value={s ? money(s.total_income) : '…'} icon={TrendingUp} hint="Approved income + net merchandise sales" />
-          <StatCard label="Total welfare expenses" value={s ? money(s.total_expenses) : '…'} icon={TrendingDown} tone="red" hint="Approved expenses only" />
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+          <StatCard label="Welfare income" value={s ? money(s.total_income) : '…'} icon={TrendingUp} hint="What the fund earned: merchandise sales and own income" />
+          <StatCard label="Company funds" value={s ? money(s.company_funding ?? 0) : '…'} icon={Building2} tone="blue" hint="Paid by the company for welfare costs; not income" />
+          <StatCard label="Total welfare expenses" value={s ? money(s.total_expenses) : '…'} icon={TrendingDown} tone="red"
+            hint={s && s.welfare_cost != null ? `${money(s.welfare_cost)} after company funds` : 'Approved expenses only'} />
           <StatCard label="Available balance" value={s ? money(s.cash_balance) : '…'} icon={PiggyBank} tone="gold" hint={`As at ${fmtDate(period.to)}`} />
           <StatCard label="Merchandise revenue" value={s ? money(s.merchandise.net_sales) : '…'} icon={Banknote} tone="blue" hint={s ? `${s.merchandise.orders} paid orders · gross profit ${money(s.merchandise.gross_profit)}` : ''} />
         </div>
@@ -101,20 +109,21 @@ export default function Dashboard() {
           <Card className="xl:col-span-2">
             <CardHeader title="Monthly income vs expenses" description="Approved figures; merchandise shown as net sales" />
             <CardBody>{trend.isLoading ? <LoadingBlock /> : <IncomeExpenseLine data={(trend.data ?? []).map((t) => ({
-              label: new Date(t.month).toLocaleDateString('en-GB', { month: 'short', year: '2-digit' }), income: Number(t.income), expenses: Number(t.expenses), merchandise: Number(t.merchandise) }))} />}</CardBody>
+              label: new Date(t.month).toLocaleDateString('en-GB', { month: 'short', year: '2-digit' }), income: Number(t.income), company: Number(t.company ?? 0), expenses: Number(t.expenses), merchandise: Number(t.merchandise) }))} />}</CardBody>
           </Card>
           <Card>
             <CardHeader title="Welfare financial overview" />
             <CardBody>{s && <Donut data={[
               { name: 'Event income', value: Number(s.income.event) }, { name: 'General income', value: Number(s.income.general) },
               { name: 'Membership', value: Number(s.income.membership) }, { name: 'Merchandise (net)', value: Number(s.merchandise.net_sales) },
+              { name: 'Company funds', value: Number(s.company_funding ?? 0) },
               { name: 'Event expenses', value: Number(s.expenses.event) }, { name: 'General expenses', value: Number(s.expenses.general) },
             ]} />}</CardBody>
           </Card>
           <Card className="xl:col-span-2">
             <CardHeader title="Event-wise income and expenses" />
-            <CardBody>{evFin.data?.length ? <GroupedBars data={evFin.data.map((e) => ({ label: e.name, income: Number(e.income), expenses: Number(e.expenses), budget: Number(e.budget) }))}
-              bars={[{ key: 'budget', name: 'Budget', color: '#d9d8d2' }, { key: 'income', name: 'Income', color: '#0f7745' }, { key: 'expenses', name: 'Expenses', color: '#ef4444' }]} />
+            <CardBody>{evFin.data?.length ? <GroupedBars data={evFin.data.map((e) => ({ label: e.name, income: Number(e.income), company: Number(e.company ?? 0), expenses: Number(e.expenses), budget: Number(e.budget) }))}
+              bars={EVENT_BARS} />
               : <EmptyState title="No event finances in this period" />}</CardBody>
           </Card>
           <Card>

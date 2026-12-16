@@ -11,11 +11,11 @@ import { EVENT_PERMISSIONS } from '@/lib/permissions'
 import { BackLink } from '@/layouts/AdminLayout'
 import { Badge, Button, Card, CardBody, CardHeader, DataTable, Dialog, Dropdown, EmptyState, Field, Input, LoadingBlock, PageHeader, Select, StatCard, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger, type Column } from '@/components/ui'
 import { SimpleCrud } from '@/components/SimpleCrud'
-import { TransactionDetail, TransactionDialog, txnColumns, useTransactions, type Txn } from '@/components/finance'
+import { isCompanyFunds, TransactionDetail, TransactionDialog, txnColumns, useTransactions, type Txn } from '@/components/finance'
 import { GroupedBars } from '@/components/charts'
 import { errMsg, fmtDate, fmtDateTime, fmtTimeRange, money, titleCase } from '@/lib/utils'
 import { EventDialog, type EventRow } from './Events'
-import type { FinanceSummary } from './Dashboard'
+import { EVENT_BARS, type FinanceSummary } from './Dashboard'
 
 type R = Record<string, unknown> & { id: string }
 const txt = (k: string) => (r: R) => (r[k] as string) ?? '—'
@@ -162,9 +162,11 @@ function Overview({ ev }: { ev: EventRow }) {
   return (
     <div className="space-y-4">
       {canFin && (
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <StatCard label="Total income" value={d ? money(d.total_income) : '…'} icon={Wallet} hint={d && Number(d.merchandise.net_sales) > 0 ? `incl. ${money(d.merchandise.net_sales)} event merchandise` : 'Approved'} />
-          <StatCard label="Total expenses" value={d ? money(d.total_expenses) : '…'} icon={Wallet} tone="red" hint={d ? `${money(d.pending_expenses.amount)} pending approval` : ''} />
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+          <StatCard label="Welfare income" value={d ? money(d.total_income) : '…'} icon={Wallet} hint={d && Number(d.merchandise.net_sales) > 0 ? `incl. ${money(d.merchandise.net_sales)} event merchandise` : 'Approved, excluding company funds'} />
+          <StatCard label="Company funds" value={d ? money(d.company_funding ?? 0) : '…'} icon={Wallet} tone="blue" hint="Paid by the company; not income" />
+          <StatCard label="Total expenses" value={d ? money(d.total_expenses) : '…'} icon={Wallet} tone="red"
+            hint={d ? (d.welfare_cost != null && Number(d.company_funding) > 0 ? `${money(d.welfare_cost)} cost to welfare` : `${money(d.pending_expenses.amount)} pending approval`) : ''} />
           <StatCard label="Remaining budget" value={d ? money(d.remaining_budget) : '…'} icon={Wallet} tone={d && Number(d.remaining_budget) < 0 ? 'red' : 'gold'}
             hint={d?.budget_used_pct != null ? `${d.budget_used_pct}% of ${money(d.budget)} used` : `Budget ${money(ev.allocated_budget)}`} />
           <StatCard label={d && d.net_result >= 0 ? 'Surplus' : 'Deficit'} value={d ? money(d.net_result) : '…'} icon={Wallet} tone={d && d.net_result < 0 ? 'red' : 'green'} />
@@ -311,11 +313,12 @@ function EventReports({ ev }: { ev: EventRow }) {
       const approved = (txns.data ?? []).filter((t) => t.status === 'approved')
       const txCols = [{ header: 'Txn', key: 'txn_no' }, { header: 'Date', key: 'date' }, { header: 'Category', key: 'cat', width: 22 }, { header: 'Description', key: 'description', width: 34 }, { header: 'Amount', key: 'amount', money: true }]
       const mapTx = (t: Txn) => ({ ...t, cat: t.transaction_categories?.name })
-      const summary: [string, string][] = d ? [['Allocated budget', money(d.budget)], ['Expected income', money(d.expected_income)], ['Total income (approved)', money(d.total_income)],
-        ['  of which event merchandise (net)', money(d.merchandise.net_sales)], ['Total expenses (approved)', money(d.total_expenses)], ['Remaining budget', money(d.remaining_budget)],
+      const summary: [string, string][] = d ? [['Allocated budget', money(d.budget)], ['Expected income', money(d.expected_income)], ['Welfare income (approved)', money(d.total_income)],
+        ['  of which event merchandise (net)', money(d.merchandise.net_sales)], ['Company funds (not income)', money(d.company_funding ?? 0)], ['Total expenses (approved)', money(d.total_expenses)], ['Cost to welfare after company funds', money(d.welfare_cost ?? d.total_expenses)], ['Remaining budget', money(d.remaining_budget)],
         ['Budget utilisation', d.budget_used_pct != null ? `${d.budget_used_pct}%` : 'n/a'], ['Surplus / (deficit)', money(d.net_result)], ['Pending expenses', money(d.pending_expenses.amount)]] : []
       let sections
-      if (report === 'statement') sections = [{ heading: 'Income', columns: txCols, rows: approved.filter((t) => t.kind === 'income').map(mapTx) }, { heading: 'Expenses', columns: txCols, rows: approved.filter((t) => t.kind === 'expense').map(mapTx) }]
+      if (report === 'statement') sections = [{ heading: 'Welfare income', columns: txCols, rows: approved.filter((t) => t.kind === 'income' && !isCompanyFunds(t)).map(mapTx) },
+        { heading: 'Company funds (not income)', columns: txCols, rows: approved.filter(isCompanyFunds).map(mapTx) }, { heading: 'Expenses', columns: txCols, rows: approved.filter((t) => t.kind === 'expense').map(mapTx) }]
       else if (report === 'income') sections = [{ heading: 'Income', columns: txCols, rows: (txns.data ?? []).filter((t) => t.kind === 'income').map((t) => ({ ...mapTx(t), description: `${t.description} [${t.status}]` })) }]
       else if (report === 'expense') sections = [{ heading: 'Expenses', columns: [...txCols, { header: 'Vendor', key: 'vendor' }, { header: 'Status', key: 'status' }], rows: (txns.data ?? []).filter((t) => t.kind === 'expense').map(mapTx) }]
       else if (report === 'sponsors') {
@@ -334,8 +337,8 @@ function EventReports({ ev }: { ev: EventRow }) {
   return (
     <div className="grid gap-4 lg:grid-cols-2">
       <Card><CardHeader title="Budget vs actual" />
-        <CardBody>{d && <GroupedBars height={240} data={[{ label: ev.name, budget: Number(d.budget), expenses: Number(d.total_expenses), income: Number(d.total_income) }]}
-          bars={[{ key: 'budget', name: 'Budget', color: '#d9d8d2' }, { key: 'expenses', name: 'Actual expenses', color: '#ef4444' }, { key: 'income', name: 'Income', color: '#0f7745' }]} />}</CardBody></Card>
+        <CardBody>{d && <GroupedBars height={240} data={[{ label: ev.name, budget: Number(d.budget), company: Number(d.company_funding ?? 0), expenses: Number(d.total_expenses), income: Number(d.total_income) }]}
+          bars={EVENT_BARS} />}</CardBody></Card>
       <Card><CardHeader title="Download reports" description={can('reports', 'export') ? 'PDF or Excel' : 'You need Reports → Export permission to download'} />
         <ul className="divide-y divide-stone-100">{reports.map(([k, label]) => (
           <li key={k} className="flex items-center justify-between px-5 py-3 text-sm"><span>{label}</span>

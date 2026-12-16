@@ -219,6 +219,18 @@ await step('finance summary keeps ledgers separate and counts merchandise once',
   const ev = await one(SA, `select finance_summary($1::date - 30, $1::date + 1, $2)`, [today, awurudu])
   assert.equal(Number(ev.income.event), 50000)
 })
+await step('company funding is reported apart from welfare income', async () => {
+  const grant = (await db.query(`select id from transaction_categories where name = 'Company Grant'`)).rows[0].id
+  await as(SA, `select record_income($1::jsonb)`, [JSON.stringify({ category_id: grant, amount: 20000, txn_date: today, description: 'Company grant',
+    payment_method: 'bank_transfer', idempotency_key: crypto.randomUUID() })])
+  const s = await one(SA, `select finance_summary($1::date - 30, $1::date + 1, null)`, [today])
+  assert.equal(Number(s.company_funding), 20000)
+  assert.equal(Number(s.income.general), 0)
+  assert.equal(Number(s.total_income), 55000)
+  assert.equal(Number(s.net_result), 65000)
+  const m = await as(SA, `select sum(income) i, sum(company) c from monthly_trend($1::date - 30, $1::date + 1)`, [today])
+  assert.deepEqual([Number(m[0].i), Number(m[0].c)], [50000, 20000])
+})
 await step('refund reduces net merchandise sales', async () => {
   await as(SA, `select refund_order($1,1000,'cash','damaged')`, [orderId])
   const s = await one(SA, `select finance_summary($1::date - 30, $1::date + 1, null)`, [today])
