@@ -1,4 +1,4 @@
-# WelfareHub
+# UGA Arena
 
 The web system for the **Company Welfare Association**. It covers welfare members, annual committees, role- and position-based access control, events (Awurudu Uthsawaya, UGA Battle and custom events), financial management with approvals, a merchandise store with cash and bank-transfer payments, inventory, reports and notifications. All amounts are in LKR.
 

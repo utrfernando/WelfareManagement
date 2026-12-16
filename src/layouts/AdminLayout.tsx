@@ -83,7 +83,7 @@ export default function AdminLayout() {
       <Link to="/admin" className="relative flex items-center gap-3 px-6 pt-7 pb-7">
         <Logo />
         <div className="min-w-0">
-          <p className="font-display text-[19px] leading-tight font-extrabold text-white">WelfareHub</p>
+          <p className="font-display text-[19px] leading-tight font-extrabold text-white">UGA Arena</p>
           <p className="truncate text-xs text-white/45">{org}</p>
         </div>
       </Link>

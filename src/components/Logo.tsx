@@ -1,4 +1,4 @@
-/** The WelfareHub mark: a flat lotus on a signal-gold disc. */
+/** The UGA Arena mark: a flat lotus on a signal-gold disc. */
 export function Logo({ size = 40 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 40 40" aria-hidden className="shrink-0">

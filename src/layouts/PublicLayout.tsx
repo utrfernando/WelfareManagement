@@ -83,7 +83,7 @@ export default function PublicLayout() {
           </div>
         </div>
         <div className="mx-auto max-w-7xl overflow-hidden px-4 sm:px-8">
-          <p aria-hidden className="select-none font-display text-[18vw] leading-[0.8] font-extrabold tracking-[-0.06em] text-white/[0.06] lg:text-[200px]">WelfareHub</p>
+          <p aria-hidden className="select-none font-display text-[18vw] leading-[0.8] font-extrabold tracking-[-0.06em] text-white/[0.06] lg:text-[200px]">UGA Arena</p>
         </div>
         <div className="border-t border-white/[0.08]">
           <p className="mx-auto max-w-7xl px-4 py-5 text-xs sm:px-8">© {new Date().getFullYear()} {org} · All prices in Sri Lankan Rupees (LKR)</p>

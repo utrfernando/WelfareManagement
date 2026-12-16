@@ -75,7 +75,7 @@ export default function Login() {
       <div className="hidden flex-col justify-between overflow-hidden rounded-[28px] bg-ink p-12 text-white lg:flex">
         <Link to="/" className="flex items-center gap-3">
           <Logo size={42} />
-          <span className="font-display text-2xl font-extrabold">WelfareHub</span>
+          <span className="font-display text-2xl font-extrabold">UGA Arena</span>
         </Link>
         <div>
           <h1 className="font-display text-[64px] leading-[0.94] font-extrabold xl:text-[76px]">Welfare.<br />Events.<br /><span className="text-gold-400">Finances.</span></h1>
@@ -91,7 +91,7 @@ export default function Login() {
       </div>
       <div className="flex items-center justify-center p-6 sm:p-10">
         <div className="w-full max-w-[400px] animate-fade-in">
-          <Link to="/" className="mb-10 flex items-center gap-2.5 lg:hidden"><Logo size={36} /><span className="font-display text-xl font-extrabold text-ink">WelfareHub</span></Link>
+          <Link to="/" className="mb-10 flex items-center gap-2.5 lg:hidden"><Logo size={36} /><span className="font-display text-xl font-extrabold text-ink">UGA Arena</span></Link>
           <h2 className="font-display text-[40px] leading-none font-extrabold text-ink">
             {mode === 'login' ? 'Welcome back' : mode === 'request' ? 'Request a staff account' : 'Reset your password'}
           </h2>
@@ -109,7 +109,7 @@ export default function Login() {
                 <Input name="password" type="password" autoComplete="current-password" required className="h-11" />
               </div>
               <Button className="h-11 w-full" loading={busy}>Sign in</Button>
-              <div className="relative py-2 text-center text-xs text-stone-400 before:absolute before:inset-x-0 before:top-1/2 before:h-px before:bg-stone-200"><span className="relative bg-paper px-3 font-medium">New to WelfareHub?</span></div>
+              <div className="relative py-2 text-center text-xs text-stone-400 before:absolute before:inset-x-0 before:top-1/2 before:h-px before:bg-stone-200"><span className="relative bg-paper px-3 font-medium">New to UGA Arena?</span></div>
               <Button type="button" variant="outline" className="h-11 w-full" onClick={() => setMode('request')}>Request access</Button>
             </form>
           )}

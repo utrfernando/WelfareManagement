@@ -17,7 +17,7 @@ export async function exportExcel(opts: { module: string; title: string; section
   await rpc('record_export', { p_module: opts.module, p_description: `Excel: ${opts.title}` })
   const ExcelJS = (await import('exceljs')).default
   const wb = new ExcelJS.Workbook()
-  wb.creator = 'WelfareHub'
+  wb.creator = 'UGA Arena'
   if (opts.summary?.length) {
     const ws = wb.addWorksheet('Summary')
     ws.addRow([opts.title]).font = { bold: true, size: 14 }
@@ -50,7 +50,7 @@ export async function exportPdf(opts: { module: string; title: string; subtitle?
   const doc = new jsPDF({ orientation: opts.landscape ? 'landscape' : 'portrait', unit: 'pt', format: 'a4' })
   const w = doc.internal.pageSize.getWidth()
   doc.setFillColor(24, 69, 45); doc.rect(0, 0, w, 64, 'F')
-  doc.setTextColor(255, 255, 255); doc.setFontSize(16); doc.text(opts.orgName ?? 'WelfareHub', 40, 30)
+  doc.setTextColor(255, 255, 255); doc.setFontSize(16); doc.text(opts.orgName ?? 'UGA Arena', 40, 30)
   doc.setFontSize(11); doc.text(opts.title, 40, 48)
   doc.setTextColor(60, 60, 60); doc.setFontSize(9)
   doc.text(`${opts.subtitle ?? ''}   Generated ${new Date().toLocaleString('en-GB')}`, 40, 82)

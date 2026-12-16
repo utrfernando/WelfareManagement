@@ -16,7 +16,7 @@ const qc = new QueryClient({ defaultOptions: { queries: { retry: 1, refetchOnWin
 function NotConfigured() {
   return (
     <div className="mx-auto max-w-lg p-10 text-sm">
-      <h1 className="mb-2 text-xl font-semibold">WelfareHub is not configured</h1>
+      <h1 className="mb-2 text-xl font-semibold">UGA Arena is not configured</h1>
       <p>Create <code>.env.local</code> from <code>.env.example</code> with your Supabase URL and publishable key, then restart <code>npm run dev</code>.</p>
     </div>
   )
