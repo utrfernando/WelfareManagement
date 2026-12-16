@@ -1,0 +1,90 @@
+import { Link } from 'react-router-dom'
+import { useQuery } from '@tanstack/react-query'
+import { ArrowUpRight, MapPin } from 'lucide-react'
+import { supabase, unwrap } from '@/lib/supabase'
+import { useAuth } from '@/lib/auth'
+import { fmtDate, money } from '@/lib/utils'
+
+export type StoreProduct = { id: string; code: string; name: string; slug: string; description: string | null; category: string; category_slug: string
+  public_price: number; member_price: number | null; promo_price: number | null; image_url: string | null; images: string[]; available: number; event_id: string | null }
+export type PublicEvent = { id: string; name: string; slug: string; kind: string; category: string; description: string | null; banner_url: string | null; start_date: string; end_date: string; venue: string | null; status: string; is_featured: boolean }
+
+export function usePublicEvents() {
+  return useQuery({ queryKey: ['public-events'], queryFn: async () => unwrap(await supabase.from('public_events').select('*').order('start_date', { ascending: false })) as PublicEvent[] })
+}
+export function useStoreProducts() {
+  return useQuery({ queryKey: ['store-products'], queryFn: async () => unwrap(await supabase.from('store_products').select('*').order('name')) as StoreProduct[] })
+}
+
+/** Indicative price for display; the database decides the real price at checkout. */
+export function useDisplayPrice() {
+  const { customer } = useAuth()
+  const verified = !!customer?.member_verified_at && !!customer.welfare_member_id
+  return (p: Pick<StoreProduct, 'public_price' | 'member_price' | 'promo_price'>) => {
+    const base = verified && p.member_price ? Number(p.member_price) : Number(p.public_price)
+    return Math.min(base, p.promo_price ? Number(p.promo_price) : Infinity)
+  }
+}
+
+export function ProductCard({ p }: { p: StoreProduct }) {
+  const price = useDisplayPrice()(p)
+  const discounted = price < Number(p.public_price)
+  return (
+    <Link to={`/shop/${p.slug}`} className="group block">
+      <div className="relative aspect-square overflow-hidden rounded-[22px] bg-white">
+        {p.image_url ? <img src={p.image_url} alt={p.name} loading="lazy" className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.05]" />
+          : <div className="flex h-full items-center justify-center font-display text-7xl font-extrabold text-ink/10">{p.name[0]}</div>}
+        {p.available <= 0 && <span className="absolute left-3 bottom-3 rounded-full bg-ink px-3 py-1 text-xs font-semibold text-white">Out of stock</span>}
+        {p.promo_price && <span className="absolute left-3 top-3 rounded-full bg-gold-400 px-3 py-1 text-xs font-bold text-ink">Offer</span>}
+        <span className="absolute right-3 top-3 flex size-9 items-center justify-center rounded-full bg-ink text-white opacity-0 transition-opacity group-hover:opacity-100"><ArrowUpRight className="size-4" /></span>
+      </div>
+      <div className="px-1 pt-3.5">
+        <p className="text-xs font-semibold text-stone-500">{p.category}</p>
+        <p className="mt-0.5 text-[15px] font-bold text-ink">{p.name}</p>
+        <p className="num mt-1 flex items-baseline gap-2"><span className="text-[15px] font-semibold text-ink">{money(price)}</span>{discounted && <span className="text-xs text-stone-400 line-through">{money(p.public_price)}</span>}</p>
+        {p.member_price && !discounted && <p className="mt-0.5 text-xs font-medium text-brand-700">Members pay {money(p.member_price)}</p>}
+      </div>
+    </Link>
+  )
+}
+
+export function EventCard({ e }: { e: PublicEvent }) {
+  const d = new Date(e.start_date + 'T00:00:00')
+  return (
+    <div className="group flex flex-col overflow-hidden rounded-[24px] bg-white">
+      <div className="relative h-48 overflow-hidden bg-brand-700">
+        {e.banner_url ? <img src={e.banner_url} alt="" className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.04]" />
+          : <div className="flex h-full items-end p-5">
+              <p className="font-display text-[88px] leading-[0.8] font-extrabold text-white">{d.getDate()}<span className="ml-2 text-2xl text-gold-400">{d.toLocaleDateString('en-GB', { month: 'short' })}</span></p>
+            </div>}
+        <span className="absolute left-4 top-4 rounded-full bg-white px-3 py-1 text-xs font-semibold text-ink">{e.category}</span>
+      </div>
+      <div className="flex flex-1 flex-col p-6">
+        <p className="font-display text-[22px] leading-tight font-extrabold text-ink">{e.name}</p>
+        <p className="mt-2 text-sm font-semibold text-stone-600">{fmtDate(e.start_date)}{e.end_date !== e.start_date && ` – ${fmtDate(e.end_date)}`}</p>
+        {e.venue && <p className="mt-1 flex items-center gap-1.5 text-sm text-stone-500"><MapPin className="size-3.5" />{e.venue}</p>}
+        {e.description && <p className="mt-3 line-clamp-3 text-sm leading-relaxed text-stone-600">{e.description}</p>}
+      </div>
+    </div>
+  )
+}
+
+export function Section({ title, kicker, children, action }: { title: string; kicker?: string; children: React.ReactNode; action?: React.ReactNode }) {
+  return (
+    <section className="mx-auto max-w-7xl px-4 py-20 sm:px-8">
+      <div className="mb-10 flex flex-wrap items-end justify-between gap-4">
+        <div>
+          {kicker && <p className="text-sm font-semibold text-brand-700">{kicker}</p>}
+          <h2 className="mt-1 font-display text-[40px] leading-[0.98] font-extrabold text-ink sm:text-[56px]">{title}</h2>
+        </div>
+        {action}
+      </div>
+      {children}
+    </section>
+  )
+}
+
+/** Pill link used for "see all" actions. */
+export function PillLink({ to, children }: { to: string; children: React.ReactNode }) {
+  return <Link to={to} className="inline-flex h-10 items-center gap-1.5 rounded-full border-[1.5px] border-ink/15 bg-white px-5 text-sm font-semibold text-ink transition-colors hover:border-ink hover:bg-ink hover:text-white">{children}<ArrowUpRight className="size-4" /></Link>
+}

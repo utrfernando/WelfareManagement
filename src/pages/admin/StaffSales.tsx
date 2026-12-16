@@ -1,0 +1,338 @@
+import { useMemo, useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
+import { useQuery } from '@tanstack/react-query'
+import { Banknote, Download, ExternalLink, FileText, HandCoins, MoreHorizontal, Package, PackagePlus, Plus, Printer, Receipt, ShoppingBag, Wallet } from 'lucide-react'
+import { toast } from 'sonner'
+import { useAuth } from '@/lib/auth'
+import { rpc, supabase, unwrap } from '@/lib/supabase'
+import { useAction, useOrgName, useSettings } from '@/lib/hooks'
+import { exportExcel } from '@/lib/export'
+import { DOC_ORDER_SELECT, loadDocOrder, printInvoice, printReceipt, verifiedPayment, type DocOrder } from '@/lib/salesDocs'
+import { Badge, Button, Card, CardHeader, Checkbox, DataTable, Dialog, Dropdown, Field, Input, Notice, PageHeader, Select, StatCard, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger, useConfirm, type Column } from '@/components/ui'
+import { errMsg, fmtDate, money } from '@/lib/utils'
+import { SalesProfit } from './SalesProfit'
+
+type Sale = DocOrder & { status: string; payment_status: string; legacy_ref: string | null; notes: string | null }
+type Tab = 'sales' | 'pending' | 'profit'
+const TAB_TITLES: Record<Tab, string> = { sales: 'All sales', pending: 'Pending payments by department', profit: 'Profit' }
+type StockRow = { variant_id: string; taken: number; handed: number; in_hand: number; in_stores: number }
+type Variant = { id: string; sku: string; size: string | null; colour: string | null; stock_qty: number; reserved_qty: number; products: { name: string; public_price: number; status: string } }
+
+const qty = (s: Sale) => s.order_items.reduce((n, i) => n + i.qty, 0)
+const paid = (s: Sale) => s.payment_status === 'paid'
+const handed = (s: Sale) => s.status === 'delivered'
+const sheetNo = (s: Sale) => s.legacy_ref?.replace('HO-SHEET-', '#')
+
+export default function StaffSales() {
+  const { can } = useAuth()
+  const nav = useNavigate()
+  const org = useOrgName()
+  const settings = useSettings()
+  const seller = (settings.data?.counter_seller_name as string | undefined) ?? null
+  const confirm = useConfirm()
+  // cost prices are for people who look after money or stock, not every order clerk
+  const seeProfit = can('reports', 'view') || can('financial_management', 'view') || can('inventory', 'view')
+  const sales = useQuery({ queryKey: ['staff-sales'], queryFn: async () =>
+    unwrap(await supabase.from('orders').select(`${DOC_ORDER_SELECT}, status, payment_status, legacy_ref, notes`).eq('channel', 'counter').neq('status', 'cancelled')
+      .order('created_at', { ascending: false }).limit(5000)) as unknown as Sale[] })
+  const variants = useQuery({ queryKey: ['sale-variants'], queryFn: async () =>
+    unwrap(await supabase.from('product_variants').select('id, sku, size, colour, stock_qty, reserved_qty, products!inner(name, public_price, status)').eq('is_active', true).neq('products.status', 'archived')) as unknown as Variant[] })
+  const stock = useQuery({ queryKey: ['counter-stock'], queryFn: () => rpc<StockRow[]>('counter_stock') })
+  const [open, setOpen] = useState(false)
+  const [takeOpen, setTakeOpen] = useState(false)
+  const [tab, setTab] = useState<Tab>('sales')
+  function printPage() {
+    // the browser offers the page title as the PDF file name
+    const old = document.title
+    document.title = `Staff sales - ${TAB_TITLES[tab]} - ${new Date().toISOString().slice(0, 10)}`
+    window.print()
+    document.title = old
+  }
+  const [f, setF] = useState({ pay: '', handed: '', dept: '' })
+  const all = sales.data ?? []
+  const depts = useMemo(() => [...new Set(all.map((s) => s.department).filter(Boolean) as string[])].sort(), [all])
+  const rows = all.filter((s) => (!f.pay || (f.pay === 'paid' ? paid(s) : !paid(s))) && (!f.handed || (f.handed === 'yes' ? handed(s) : !handed(s))) && (!f.dept || s.department === f.dept))
+  const inval = [['staff-sales'], ['sale-variants'], ['counter-stock'], ['staff-sales-profit'], ['orders'], ['dashboard-stats'], ['payments']]
+
+  const t = useMemo(() => {
+    const sum = (list: Sale[]) => ({ qty: list.reduce((n, s) => n + qty(s), 0), amount: list.reduce((n, s) => n + Number(s.total), 0), count: list.length })
+    return { all: sum(all), paid: sum(all.filter(paid)), due: sum(all.filter((s) => !paid(s))), handed: sum(all.filter(handed)) }
+  }, [all])
+  const hand = (stock.data ?? []).reduce((a, r) => ({ taken: a.taken + r.taken, handed: a.handed + r.handed, inHand: a.inHand + r.in_hand, stores: a.stores + r.in_stores }), { taken: 0, handed: 0, inHand: 0, stores: 0 })
+  const waiting = t.all.qty - t.handed.qty // sold but not yet handed over
+  const inHand = (variantId: string) => stock.data?.find((r) => r.variant_id === variantId)?.in_hand ?? 0
+
+  const act = useAction(async (a: { kind: 'pay' | 'hand'; s: Sale }) => {
+    if (a.kind === 'pay') return rpc<string>('record_cash_payment', { p_order: a.s.id, p_amount: Number(a.s.total), p_collected_at: new Date().toISOString(), p_remarks: null })
+    await rpc('update_order_status', { p_order: a.s.id, p_status: 'delivered', p_note: 'Handed over' }); return null
+  }, { invalidate: inval, onDone: (r) => { if (r) offerReceipt(r) } })
+
+  function offerReceipt(receiptNo: string, orderId?: string) {
+    toast.success(`Payment recorded · receipt ${receiptNo}`, { duration: 10_000, action: { label: 'Print receipt', onClick: () => void doc('receipt', orderId) } })
+  }
+  async function doc(kind: 'receipt' | 'invoice', id?: string, s?: Sale) {
+    try {
+      const o = s && kind === 'receipt' ? s : await loadDocOrder(id ?? s!.id)
+      if (kind === 'receipt') await printReceipt(o, org, seller)
+      else { const n = await printInvoice(o, org, seller); if (!o.invoice_no) { toast.success(`Invoice ${n} issued`); void sales.refetch() } }
+    } catch (e) { toast.error(errMsg(e)) }
+  }
+  async function pay(s: Sale) {
+    if (await confirm({ title: `Record ${money(s.total)} cash from ${s.customer_name}?`, description: 'You are recorded as the person who received the cash. The next office receipt number is issued.', confirmLabel: 'Record payment' }))
+      act.mutate({ kind: 'pay', s })
+  }
+  async function handOver(s: Sale) {
+    if (await confirm({ title: `Hand over ${qty(s)} item(s) to ${s.customer_name}?`, description: 'Stock is deducted and the sale is closed.', confirmLabel: 'Mark handed over' }))
+      act.mutate({ kind: 'hand', s })
+  }
+
+  const cols: Column<Sale>[] = [
+    { key: 'n', header: 'Sale', sortValue: (s) => s.created_at, cell: (s) => <div><p className="font-semibold">{s.order_no}</p><p className="text-xs text-stone-500">{fmtDate(s.created_at)}{sheetNo(s) && ` · sheet ${sheetNo(s)}`}</p></div> },
+    { key: 'c', header: 'Employee', sortValue: (s) => s.customer_name.toLowerCase(), cell: (s) => <div><p className="font-medium">{s.customer_name}</p><p className="text-xs text-stone-500">{s.customer_email}</p></div> },
+    { key: 'd', header: 'Department', hideOnMobile: true, sortValue: (s) => s.department ?? '', cell: (s) => s.department ?? <span className="text-stone-400">—</span> },
+    { key: 'q', header: 'Qty', className: 'text-center', sortValue: qty, cell: (s) => <span className="num font-semibold">{qty(s)}</span> },
+    { key: 'a', header: 'Amount', className: 'text-right', sortValue: (s) => Number(s.total), cell: (s) => <span className="num font-semibold">{money(s.total)}</span> },
+    { key: 'p', header: 'Payment', sortValue: (s) => s.payment_status, cell: (s) => <div className="flex flex-col items-start gap-0.5"><StatusBadge status={s.payment_status} />{verifiedPayment(s) && <span className="text-xs font-semibold text-brand-700">{verifiedPayment(s)!.receipt_no}</span>}</div> },
+    { key: 'h', header: 'Handed over', sortValue: (s) => (handed(s) ? 1 : 0), cell: (s) => handed(s) ? <Badge tone="green">Yes</Badge> : <Badge>No</Badge> },
+    { key: 'x', header: '', className: 'text-right', cell: (s) => (
+      <div className="flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
+        {!paid(s) && can('payments', 'create') && <Button size="sm" variant="secondary" onClick={() => pay(s)} disabled={act.isPending}><Banknote />Paid</Button>}
+        {paid(s) && !handed(s) && can('orders', 'edit') && <Button size="sm" variant="secondary" onClick={() => handOver(s)} disabled={act.isPending}><HandCoins />Hand over</Button>}
+        <Dropdown trigger={<Button size="icon" variant="ghost" className="size-8" aria-label="More actions"><MoreHorizontal /></Button>} items={[
+          { label: <><Printer />Print receipt</>, onSelect: () => doc('receipt', undefined, s), hidden: !verifiedPayment(s) },
+          { label: <><FileText />{s.invoice_no ? `Reprint invoice ${s.invoice_no}` : 'Issue invoice'}</>, onSelect: () => doc('invoice', undefined, s) },
+          'sep',
+          { label: <><ExternalLink />Open order</>, onSelect: () => nav(`/admin/orders/${s.id}`) },
+        ]} />
+      </div>) },
+  ]
+
+  async function exportList() {
+    try {
+      const cols = [{ header: 'Sale', key: 'order_no' }, { header: 'Sheet #', key: 'sheet' }, { header: 'Date', key: 'date' }, { header: 'Employee', key: 'customer_name', width: 28 },
+        { header: 'Department', key: 'department', width: 22 }, { header: 'Email', key: 'customer_email', width: 30 }, { header: 'Qty', key: 'qty', width: 8 },
+        { header: 'Amount (Rs)', key: 'total', money: true }, { header: 'Payment', key: 'payment' }, { header: 'Date paid', key: 'paid_on' }, { header: 'Receipt no', key: 'receipt' },
+        { header: 'Handed over', key: 'handed' }, { header: 'Invoice', key: 'invoice_no' }, { header: 'Remarks', key: 'notes', width: 30 }]
+      const data = (list: Sale[]) => list.map((s) => { const p = verifiedPayment(s); return { ...s, sheet: sheetNo(s) ?? '', date: s.created_at.slice(0, 10), qty: qty(s),
+        payment: paid(s) ? 'Paid' : 'Pending', paid_on: p ? (p.collected_at ?? p.verified_at ?? '').slice(0, 10) : '', receipt: p?.receipt_no ?? '', handed: handed(s) ? 'Yes' : 'No' } })
+      await exportExcel({ module: 'orders', title: 'Staff sales', summary: [['Total qty', t.all.qty], ['Paid qty', t.paid.qty], ['Collected (Rs)', t.paid.amount], ['Outstanding (Rs)', t.due.amount], ['Handed over', t.handed.qty], ['Taken from stores', hand.taken], ['In hand', hand.inHand], ['In stores', hand.stores]],
+        sections: [{ heading: 'Sales', columns: cols, rows: data(rows) }, { heading: 'Pending by Dept', columns: cols.filter((c) => !['receipt', 'paid_on', 'handed'].includes(c.key)), rows: data(all.filter((s) => !paid(s)).sort((a, b) => (a.department ?? '').localeCompare(b.department ?? '') || a.customer_name.localeCompare(b.customer_name))) }] })
+    } catch (e) { toast.error(errMsg(e)) }
+  }
+
+  return (
+    <div>
+      <PrintHeader org={org} title={TAB_TITLES[tab]} filters={tab === 'sales' ? [f.pay && (f.pay === 'paid' ? 'Paid only' : 'Pending only'), f.handed && (f.handed === 'yes' ? 'Handed over' : 'Not handed over'), f.dept].filter(Boolean) as string[] : []} />
+      <div className="print:hidden"><PageHeader title="Staff sales" description="Sales to employees at the office: record who bought what, take cash, issue receipts and invoices, and track handovers."
+        actions={<>
+          <Button variant="outline" onClick={printPage}><Printer />Print</Button>
+          {can('orders', 'export') && <Button variant="outline" onClick={exportList}><Download />Export Excel</Button>}
+          {(can('orders', 'create') || can('inventory', 'edit')) && <Button variant="outline" onClick={() => setTakeOpen(true)}><PackagePlus />Take from stores</Button>}
+          {can('orders', 'create') && <Button onClick={() => setOpen(true)}><Plus />New sale</Button>}
+        </>} /></div>
+      <div className="mb-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard label="Total sold" value={`${t.all.qty} items`} icon={ShoppingBag} hint={`${t.all.count} sales · ${money(t.all.amount)}`} />
+        <StatCard label="Collected" value={money(t.paid.amount)} icon={Wallet} tone="gold" hint={`${t.paid.qty} items paid`} />
+        <StatCard label="Outstanding" value={money(t.due.amount)} icon={Receipt} tone="red" hint={`${t.due.qty} items · ${t.due.count} people`} />
+        <StatCard label="In my hand" value={stock.error ? '—' : `${hand.inHand} items`} icon={Package} tone="blue"
+          hint={stock.error ? 'Needs the latest database update (RUN_THIS_UPDATE_2.sql)' : <>{hand.taken} taken from stores · {hand.handed} handed over · {hand.stores} in stores
+            {waiting > hand.inHand && <><br /><span className="font-semibold text-red-700">{waiting - hand.inHand} more needed for buyers waiting</span></>}</>} />
+      </div>
+      <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)}>
+        <TabsList className="print:hidden"><TabsTrigger value="sales">All sales</TabsTrigger><TabsTrigger value="pending">Pending by department</TabsTrigger>
+          {seeProfit && <TabsTrigger value="profit">Profit</TabsTrigger>}</TabsList>
+        <TabsContent value="sales">
+          <Card className="print:hidden">
+            <DataTable rows={rows} columns={cols} loading={sales.isLoading} error={sales.error} onRetry={() => sales.refetch()} rowKey={(s) => s.id} pageSize={50}
+              onRowClick={(s) => nav(`/admin/orders/${s.id}`)} searchPlaceholder="Search name, email, receipt…"
+              search={(s) => `${s.order_no} ${s.customer_name} ${s.customer_email} ${s.department ?? ''} ${verifiedPayment(s)?.receipt_no ?? ''} ${s.invoice_no ?? ''} ${sheetNo(s) ?? ''}`}
+              toolbar={<>
+                <Select className="w-auto" value={f.pay} onChange={(e) => setF({ ...f, pay: e.target.value })} aria-label="Payment"><option value="">Paid & pending</option><option value="paid">Paid</option><option value="due">Pending</option></Select>
+                <Select className="w-auto" value={f.handed} onChange={(e) => setF({ ...f, handed: e.target.value })} aria-label="Handed over"><option value="">Any handover</option><option value="yes">Handed over</option><option value="no">Not handed over</option></Select>
+                <Select className="w-auto" value={f.dept} onChange={(e) => setF({ ...f, dept: e.target.value })} aria-label="Department"><option value="">All departments</option>{depts.map((d) => <option key={d}>{d}</option>)}</Select>
+              </>} />
+          </Card>
+          <PrintSalesTable rows={rows} />
+        </TabsContent>
+        {seeProfit && <TabsContent value="profit"><SalesProfit /></TabsContent>}
+        <TabsContent value="pending"><PendingByDept sales={all.filter((s) => !paid(s))} onPay={can('payments', 'create') ? pay : undefined} onInvoice={(s) => doc('invoice', undefined, s)} /></TabsContent>
+      </Tabs>
+      {takeOpen && <TakeFromStoresDialog variants={variants.data ?? []} stock={stock.data ?? []} inval={inval} onClose={() => setTakeOpen(false)} />}
+      {open && <NewSaleDialog variants={variants.data ?? []} known={all} inHand={inHand} onClose={() => setOpen(false)} inval={inval}
+        onDone={(r) => { if (r.receipt_no) offerReceipt(r.receipt_no, r.order_id); else toast.success(`Sale ${r.order_no} saved`, { action: { label: 'Issue invoice', onClick: () => void doc('invoice', r.order_id) } }) }} />}
+    </div>
+  )
+}
+
+function PendingByDept({ sales, onPay, onInvoice }: { sales: Sale[]; onPay?: (s: Sale) => void; onInvoice: (s: Sale) => void }) {
+  const groups = useMemo(() => {
+    const m = new Map<string, Sale[]>()
+    for (const s of sales) { const k = s.department ?? 'No department'; m.set(k, [...(m.get(k) ?? []), s]) }
+    return [...m.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([dept, list]) => ({ dept, list: list.sort((a, b) => a.customer_name.localeCompare(b.customer_name)),
+      people: new Set(list.map((s) => s.customer_name.toLowerCase())).size, qty: list.reduce((n, s) => n + qty(s), 0), amount: list.reduce((n, s) => n + Number(s.total), 0) }))
+  }, [sales])
+  if (!groups.length) return <Card><Notice>Everyone has paid. Nothing is pending.</Notice></Card>
+  return (
+    <div className="grid gap-3 lg:grid-cols-2">
+      {groups.map((g) => (
+        <Card key={g.dept} className="print-keep">
+          <CardHeader title={g.dept} description={`${g.people} people · ${g.qty} items`} action={<span className="num font-display text-xl font-extrabold">{money(g.amount)}</span>} />
+          <ul className="divide-y divide-ink/[0.06] pb-2">
+            {g.list.map((s) => (
+              <li key={s.id} className="flex items-center gap-3 px-6 py-2.5 text-sm">
+                <div className="min-w-0 flex-1"><Link to={`/admin/orders/${s.id}`} className="font-medium hover:underline">{s.customer_name}</Link><p className="truncate text-xs text-stone-500">{s.customer_email}</p></div>
+                <span className="num w-8 text-center font-semibold">{qty(s)}</span>
+                <span className="num w-24 text-right">{money(s.total)}</span>
+                <span className="flex items-center gap-1.5 print:hidden">
+                  <Button size="sm" variant="ghost" onClick={() => onInvoice(s)} aria-label={`Invoice for ${s.customer_name}`}><FileText /></Button>
+                  {onPay && <Button size="sm" variant="secondary" onClick={() => onPay(s)}><Banknote />Paid</Button>}
+                </span>
+              </li>))}
+          </ul>
+        </Card>
+      ))}
+    </div>
+  )
+}
+
+function TakeFromStoresDialog({ variants, stock, inval, onClose }: { variants: Variant[]; stock: StockRow[]; inval: unknown[][]; onClose: () => void }) {
+  const [v, setV] = useState(variants.find((x) => stock.some((s) => s.variant_id === x.id))?.id ?? variants[0]?.id ?? '')
+  const [n, setN] = useState(10)
+  const [giveBack, setGiveBack] = useState(false)
+  const [note, setNote] = useState('')
+  const row = stock.find((s) => s.variant_id === v)
+  const variant = variants.find((x) => x.id === v)
+  const hand = row?.in_hand ?? 0
+  const stores = row?.in_stores ?? variant?.stock_qty ?? 0
+  const max = giveBack ? hand : stores
+  const save = useAction(() => rpc<number>('take_from_stores', { p_variant: v, p_qty: giveBack ? -n : n, p_note: note }),
+    { invalidate: inval, onDone: (left) => { toast.success(`${giveBack ? 'Returned' : 'Taken'} ${n}. You now have ${left} in hand.`); onClose() } })
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()} title={giveBack ? 'Return to stores' : 'Take from stores'}
+      description="Record items you collect from the stores to sell, or give back. Buyers can only be handed items you have in hand."
+      footer={<><Button variant="outline" onClick={onClose}>Cancel</Button><Button form="take-form" loading={save.isPending} disabled={!v || n < 1 || n > max}><PackagePlus />{giveBack ? 'Return' : 'Take'} {n}</Button></>}>
+      <form id="take-form" className="grid gap-4 sm:grid-cols-2" onSubmit={(e) => { e.preventDefault(); save.mutate() }}>
+        <Field label="Item" required className="sm:col-span-2">
+          <Select value={v} onChange={(e) => setV(e.target.value)} required>
+            {variants.map((x) => <option key={x.id} value={x.id}>{[x.products.name, x.size, x.colour].filter(Boolean).join(' · ')}</option>)}
+          </Select>
+        </Field>
+        <div className="grid grid-cols-2 gap-3 rounded-2xl bg-paper p-4 text-sm sm:col-span-2">
+          <div><p className="text-stone-500">In my hand</p><p className="num font-display text-2xl font-extrabold">{hand}</p></div>
+          <div><p className="text-stone-500">In the stores</p><p className="num font-display text-2xl font-extrabold">{stores}</p></div>
+        </div>
+        <Field label="Quantity" required hint={`Up to ${max}`}><Input type="number" min={1} max={Math.max(1, max)} value={n} onChange={(e) => setN(Math.max(1, Number(e.target.value) || 1))} required /></Field>
+        <Field label="Note"><Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Collected from main stores" /></Field>
+        <div className="sm:col-span-2"><Checkbox label="I'm giving items back to the stores" checked={giveBack} onChange={(e) => setGiveBack(e.target.checked)} /></div>
+      </form>
+    </Dialog>
+  )
+}
+
+function NewSaleDialog({ variants, known, inHand, onClose, onDone, inval }: { variants: Variant[]; known: Sale[]; inHand: (variantId: string) => number; onClose: () => void; inval: unknown[][]
+  onDone: (r: { order_id: string; order_no: string; receipt_no: string | null }) => void }) {
+  const { can } = useAuth()
+  const sellable = variants.filter((v) => v.products.status === 'active')
+  const [v, setV] = useState(sellable[0]?.id ?? '')
+  const [n, setN] = useState(1)
+  const [c, setC] = useState({ full_name: '', email: '', department: '', phone: '' })
+  const [paidNow, setPaidNow] = useState(true)
+  const [handNow, setHandNow] = useState(true)
+  const variant = sellable.find((x) => x.id === v)
+  const avail = variant ? variant.stock_qty - variant.reserved_qty : 0
+  const hand = v ? inHand(v) : 0
+  const handing = paidNow && handNow
+  const short = handing && n > hand
+  const people = useMemo(() => { const m = new Map<string, Sale>(); for (const s of known) if (!m.has(s.customer_name.toLowerCase())) m.set(s.customer_name.toLowerCase(), s); return m }, [known])
+  const depts = useMemo(() => [...new Set(known.map((s) => s.department).filter(Boolean) as string[])].sort(), [known])
+  const save = useAction(() => rpc<{ order_id: string; order_no: string; receipt_no: string | null }>('create_counter_sale', {
+    p: { customer: c, items: [{ variant_id: v, qty: n }], paid: paidNow, handed_over: paidNow && handNow } }), { invalidate: inval, onDone: (r) => { onDone(r); onClose() } })
+
+  function pickName(name: string) {
+    const hit = people.get(name.trim().toLowerCase())
+    setC((x) => ({ ...x, full_name: name, ...(hit && !x.email ? { email: hit.customer_email } : {}), ...(hit && !x.department ? { department: hit.department ?? '' } : {}) }))
+  }
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()} title="New sale" description="Record a sale to an employee. Tick “Paid now” to take cash and issue the next office receipt."
+      footer={<><Button variant="outline" onClick={onClose}>Cancel</Button><Button form="sale-form" loading={save.isPending} disabled={!variant || n > avail || short}>{paidNow ? <><Banknote />Save & issue receipt</> : 'Save sale'}</Button></>}>
+      <form id="sale-form" className="grid gap-4 sm:grid-cols-2" onSubmit={(e) => { e.preventDefault(); save.mutate() }}>
+        <Field label="Item" required className="sm:col-span-2">
+          <Select value={v} onChange={(e) => setV(e.target.value)} required>
+            {!sellable.length && <option value="">No active products. Add one under Products.</option>}
+            {sellable.map((x) => <option key={x.id} value={x.id}>{[x.products.name, x.size, x.colour].filter(Boolean).join(' · ')} · {money(x.products.public_price)} · {inHand(x.id)} in hand · {x.stock_qty - x.reserved_qty} unsold</option>)}
+          </Select>
+        </Field>
+        <Field label="Quantity" required hint={variant ? `Total ${money(variant.products.public_price * n)}` : undefined}>
+          <Input type="number" min={1} max={Math.max(1, Math.min(100, avail))} value={n} onChange={(e) => setN(Math.max(1, Number(e.target.value) || 1))} required />
+        </Field>
+        <Field label="Department">
+          <Input list="sale-depts" value={c.department} onChange={(e) => setC({ ...c, department: e.target.value })} placeholder="e.g. Finance" />
+          <datalist id="sale-depts">{depts.map((d) => <option key={d} value={d} />)}</datalist>
+        </Field>
+        <Field label="Employee name" required>
+          <Input list="sale-people" value={c.full_name} onChange={(e) => pickName(e.target.value)} required minLength={2} autoFocus />
+          <datalist id="sale-people">{[...people.values()].map((s) => <option key={s.id} value={s.customer_name} />)}</datalist>
+        </Field>
+        <Field label="Email" required><Input type="email" value={c.email} onChange={(e) => setC({ ...c, email: e.target.value })} required /></Field>
+        {n > avail && <div className="sm:col-span-2"><Notice tone="warn">Only {avail} unsold. Add stock under Inventory first.</Notice></div>}
+        {n <= avail && short && <div className="sm:col-span-2"><Notice tone="warn">You have {hand} in hand. Untick “Handed over now”, or use “Take from stores” first.</Notice></div>}
+        <div className="flex flex-col gap-2 rounded-2xl bg-paper p-4 sm:col-span-2">
+          {can('payments', 'create') && <Checkbox label={<span><b>Paid now</b> in cash</span>} checked={paidNow} onChange={(e) => setPaidNow(e.target.checked)} />}
+          {can('orders', 'edit') && <Checkbox label={<span><b>Handed over now</b></span>} checked={paidNow && handNow} disabled={!paidNow} onChange={(e) => setHandNow(e.target.checked)} />}
+          <p className="text-xs text-stone-500">Leave “Paid now” unticked for people who will pay later; you can issue them an invoice.</p>
+        </div>
+      </form>
+    </Dialog>
+  )
+}
+
+/** Shown only on paper: organisation, report name, when it was printed and any filters. */
+function PrintHeader({ org, title, filters }: { org: string; title: string; filters: string[] }) {
+  return (
+    <div className="mb-5 hidden border-b-2 border-ink pb-3 print:block">
+      <p className="text-xs font-bold tracking-wide text-stone-500 uppercase">{org}</p>
+      <div className="flex items-end justify-between gap-4">
+        <h1 className="font-display text-2xl font-extrabold">Staff sales · {title}</h1>
+        <p className="text-xs text-stone-500">Printed {new Date().toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</p>
+      </div>
+      {filters.length > 0 && <p className="mt-1 text-xs text-stone-600">Showing: {filters.join(' · ')}</p>}
+    </div>
+  )
+}
+
+/** Every row (the screen table shows 50 a page), laid out for A4. */
+function PrintSalesTable({ rows }: { rows: Sale[] }) {
+  const list = [...rows].sort((a, b) => (a.legacy_ref && b.legacy_ref ? Number(a.legacy_ref.replace(/\D/g, '')) - Number(b.legacy_ref.replace(/\D/g, '')) : a.created_at.localeCompare(b.created_at)))
+  const tot = { qty: list.reduce((n, s) => n + qty(s), 0), amount: list.reduce((n, s) => n + Number(s.total), 0),
+    paid: list.filter(paid).reduce((n, s) => n + Number(s.total), 0), handed: list.filter(handed).reduce((n, s) => n + qty(s), 0) }
+  const th = 'border-b-2 border-ink px-1.5 py-1.5 text-left font-bold'
+  const td = 'border-b border-stone-200 px-1.5 py-1 align-top'
+  return (
+    <table className="hidden w-full border-collapse text-[10px] leading-tight print:table">
+      <thead><tr>
+        <th className={th}>#</th><th className={th}>Date</th><th className={th}>Employee</th><th className={th}>Department</th>
+        <th className={`${th} text-center`}>Qty</th><th className={`${th} text-right`}>Amount (Rs)</th><th className={th}>Payment</th>
+        <th className={th}>Receipt</th><th className={th}>Handed over</th></tr></thead>
+      <tbody>
+        {list.map((s, i) => { const p = verifiedPayment(s); return (
+          <tr key={s.id}>
+            <td className={td}>{sheetNo(s)?.slice(1) ?? i + 1}</td>
+            <td className={`${td} whitespace-nowrap`}>{fmtDate(s.created_at)}</td>
+            <td className={td}><span className="font-semibold">{s.customer_name}</span><br /><span className="text-stone-500">{s.customer_email}</span></td>
+            <td className={td}>{s.department ?? '—'}</td>
+            <td className={`${td} num text-center`}>{qty(s)}</td>
+            <td className={`${td} num text-right`}>{Number(s.total).toLocaleString('en-LK')}</td>
+            <td className={td}>{paid(s) ? 'Paid' : 'Pending'}</td>
+            <td className={td}>{p?.receipt_no ?? ''}</td>
+            <td className={td}>{handed(s) ? 'Yes' : 'No'}</td>
+          </tr>) })}
+      </tbody>
+      <tfoot><tr className="font-bold">
+        <td className="border-t-2 border-ink px-1.5 py-1.5" colSpan={4}>Total · {list.length} sales · paid Rs {tot.paid.toLocaleString('en-LK')} · due Rs {(tot.amount - tot.paid).toLocaleString('en-LK')}</td>
+        <td className="num border-t-2 border-ink px-1.5 py-1.5 text-center">{tot.qty}</td>
+        <td className="num border-t-2 border-ink px-1.5 py-1.5 text-right">{tot.amount.toLocaleString('en-LK')}</td>
+        <td className="border-t-2 border-ink px-1.5 py-1.5" colSpan={3}>{tot.handed} handed over</td>
+      </tr></tfoot>
+    </table>
+  )
+}

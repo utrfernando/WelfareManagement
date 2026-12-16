@@ -1,0 +1,16 @@
+node_modules
+dist
+.env
+.env.local
+*.log
+
+# Local Claude settings
+.claude/settings.local.json
+
+# Employee names and emails from the umbrella sheet: never publish
+supabase/imports/umbrella_head_office.sql
+supabase/RUN_THIS_UPDATE.sql
+*.xlsx
+
+# Receipts/invoices saved while testing (they contain buyer names)
+/*.pdf
