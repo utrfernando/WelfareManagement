@@ -1,7 +1,16 @@
 import { createClient } from '@supabase/supabase-js'
 
-const url = import.meta.env.VITE_SUPABASE_URL as string | undefined
-const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined
+// The project's public address and publishable key. Both are public by design (every visitor's
+// browser receives them); Row Level Security is what protects the data. Used when the hosting
+// provider's environment variables are missing or still hold the .env.example placeholders.
+// NEVER put the secret / service_role key here.
+const PROJECT_URL = 'https://ifytvyavdxgyiphavsgn.supabase.co'
+const PROJECT_KEY = 'sb_publishable_CB0e7hd9aORW-O-nwicAAQ_me8VbQxK'
+
+const envUrl = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim()
+const envKey = (import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined)?.trim()
+const url = envUrl && /^https?:\/\/[^\s]+$/.test(envUrl) && !envUrl.includes('your-project') ? envUrl : PROJECT_URL
+const key = envKey && envKey.startsWith('sb_publishable_') && envKey !== 'sb_publishable_xxx' ? envKey : PROJECT_KEY
 
 export const isConfigured = Boolean(url && key)
 
