@@ -3,11 +3,11 @@ import { useQuery } from '@tanstack/react-query'
 import { ArrowUpRight, MapPin } from 'lucide-react'
 import { supabase, unwrap } from '@/lib/supabase'
 import { useAuth } from '@/lib/auth'
-import { fmtDate, money } from '@/lib/utils'
+import { fmtDate, fmtTimeRange, money } from '@/lib/utils'
 
 export type StoreProduct = { id: string; code: string; name: string; slug: string; description: string | null; category: string; category_slug: string
   public_price: number; member_price: number | null; promo_price: number | null; image_url: string | null; images: string[]; available: number; event_id: string | null }
-export type PublicEvent = { id: string; name: string; slug: string; kind: string; category: string; description: string | null; banner_url: string | null; start_date: string; end_date: string; venue: string | null; status: string; is_featured: boolean }
+export type PublicEvent = { id: string; name: string; slug: string; kind: string; category: string; description: string | null; banner_url: string | null; start_date: string; end_date: string; venue: string | null; status: string; is_featured: boolean; start_time?: string | null; end_time?: string | null }
 
 export function usePublicEvents() {
   return useQuery({ queryKey: ['public-events'], queryFn: async () => unwrap(await supabase.from('public_events').select('*').order('start_date', { ascending: false })) as PublicEvent[] })
@@ -61,7 +61,7 @@ export function EventCard({ e }: { e: PublicEvent }) {
       </div>
       <div className="flex flex-1 flex-col p-6">
         <p className="font-display text-[22px] leading-tight font-extrabold text-ink">{e.name}</p>
-        <p className="mt-2 text-sm font-semibold text-stone-600">{fmtDate(e.start_date)}{e.end_date !== e.start_date && ` – ${fmtDate(e.end_date)}`}</p>
+        <p className="mt-2 text-sm font-semibold text-stone-600">{fmtDate(e.start_date)}{e.end_date !== e.start_date && ` – ${fmtDate(e.end_date)}`}{e.start_time && ` · ${fmtTimeRange(e.start_time, e.end_time)}`}</p>
         {e.venue && <p className="mt-1 flex items-center gap-1.5 text-sm text-stone-500"><MapPin className="size-3.5" />{e.venue}</p>}
         {e.description && <p className="mt-3 line-clamp-3 text-sm leading-relaxed text-stone-600">{e.description}</p>}
       </div>

@@ -13,7 +13,7 @@ import { Badge, Button, Card, CardBody, CardHeader, DataTable, Dialog, Dropdown,
 import { SimpleCrud } from '@/components/SimpleCrud'
 import { TransactionDetail, TransactionDialog, txnColumns, useTransactions, type Txn } from '@/components/finance'
 import { GroupedBars } from '@/components/charts'
-import { errMsg, fmtDate, fmtDateTime, money, titleCase } from '@/lib/utils'
+import { errMsg, fmtDate, fmtDateTime, fmtTimeRange, money, titleCase } from '@/lib/utils'
 import { EventDialog, type EventRow } from './Events'
 import type { FinanceSummary } from './Dashboard'
 
@@ -44,7 +44,7 @@ export default function EventDetail() {
         title={ev.name}
         description={<span className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <StatusBadge status={ev.status} /><Badge tone="gold">{ev.event_categories?.name}</Badge>
-          <span className="flex items-center gap-1"><CalendarDays className="size-3.5" />{fmtDate(ev.start_date)}{ev.end_date !== ev.start_date && ` – ${fmtDate(ev.end_date)}`}</span>
+          <span className="flex items-center gap-1"><CalendarDays className="size-3.5" />{fmtDate(ev.start_date)}{ev.end_date !== ev.start_date && ` – ${fmtDate(ev.end_date)}`}{ev.start_time && ` · ${fmtTimeRange(ev.start_time, ev.end_time)}`}</span>
           {ev.venue && <span className="flex items-center gap-1"><MapPin className="size-3.5" />{ev.venue}</span>}</span>}
         actions={c('manage') && <Button variant="outline" onClick={() => setEditing(true)}><Pencil />Edit event</Button>} />
       <Tabs defaultValue="overview">

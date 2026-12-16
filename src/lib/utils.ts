@@ -22,6 +22,16 @@ export function fmtDate(v: string | Date | null | undefined) {
   const d = typeof v === 'string' ? new Date(v.length === 10 ? v + 'T00:00:00' : v) : v
   return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
 }
+/** "15:00:00" → "3:00 PM"; two times → "3:00 PM – 5:00 PM". Empty when no time is set. */
+export function fmtTime(t: string | null | undefined) {
+  if (!t) return ''
+  const [h = 0, m = 0] = t.split(':').map(Number)
+  return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`
+}
+export function fmtTimeRange(start: string | null | undefined, end: string | null | undefined) {
+  return start && end ? `${fmtTime(start)} – ${fmtTime(end)}` : fmtTime(start)
+}
+
 export function fmtDateTime(v: string | null | undefined) {
   if (!v) return '—'
   return new Date(v).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })

@@ -7,11 +7,11 @@ import { useAuth } from '@/lib/auth'
 import { publicUrl, rpc, supabase, unwrap, uploadFile } from '@/lib/supabase'
 import { useAction, useStaffList } from '@/lib/hooks'
 import { Badge, Button, Card, Checkbox, Dialog, EmptyState, Field, Input, LoadingBlock, PageHeader, Select, StatusBadge, Textarea } from '@/components/ui'
-import { errMsg, fmtDate, money } from '@/lib/utils'
+import { errMsg, fmtDate, fmtTimeRange, money } from '@/lib/utils'
 
 export type EventRow = {
   id: string; name: string; slug: string; category_id: string; kind: string; description: string | null; banner_url: string | null
-  start_date: string; end_date: string; venue: string | null; coordinator_id: string | null; allocated_budget: number; expected_income: number
+  start_date: string; end_date: string; start_time: string | null; end_time: string | null; venue: string | null; coordinator_id: string | null; allocated_budget: number; expected_income: number
   status: string; is_public: boolean; is_featured: boolean; duplicated_from: string | null; committee_term_id: string | null
   event_categories?: { name: string } | null
 }
@@ -53,7 +53,7 @@ export default function Events() {
                 </div>
                 <div className="p-4">
                   <p className="font-semibold text-stone-900 group-hover:text-brand-800">{e.name}</p>
-                  <p className="mt-1 flex items-center gap-1 text-xs text-stone-500"><CalendarDays className="size-3.5" />{fmtDate(e.start_date)}{e.end_date !== e.start_date && ` – ${fmtDate(e.end_date)}`}</p>
+                  <p className="mt-1 flex items-center gap-1 text-xs text-stone-500"><CalendarDays className="size-3.5" />{fmtDate(e.start_date)}{e.end_date !== e.start_date && ` – ${fmtDate(e.end_date)}`}{e.start_time && ` · ${fmtTimeRange(e.start_time, e.end_time)}`}</p>
                   {e.venue && <p className="mt-0.5 flex items-center gap-1 text-xs text-stone-500"><MapPin className="size-3.5" />{e.venue}</p>}
                   <p className="num mt-2 text-sm">Budget <b>{money(e.allocated_budget)}</b></p>
                 </div>
@@ -79,7 +79,7 @@ export function EventDialog({ ev, onClose, defaultKind }: { ev?: EventRow; onClo
   const [banner, setBanner] = useState(ev?.banner_url ?? '')
   const allowedCats = (cats.data ?? []).filter((c) => ev || canAny(['events', 'create'], [c.kind === 'awurudu' ? 'awurudu' : c.kind === 'sports' ? 'uga_battle' : 'events', 'create']))
   const save = useAction(async (f: Record<string, string>) => {
-    const row = { name: f.name!.trim(), category_id: f.category_id, description: f.description || null, banner_url: banner || null, start_date: f.start_date, end_date: f.end_date,
+    const row = { name: f.name!.trim(), category_id: f.category_id, description: f.description || null, banner_url: banner || null, start_date: f.start_date, end_date: f.end_date, start_time: f.start_time || null, end_time: f.end_time || null,
       venue: f.venue || null, coordinator_id: f.coordinator_id || null, status: f.status, is_public: f.is_public === 'on', is_featured: f.is_featured === 'on' }
     if (ev) {
       unwrap(await supabase.from('events').update(row).eq('id', ev.id).select('id').single())
@@ -102,6 +102,7 @@ export function EventDialog({ ev, onClose, defaultKind }: { ev?: EventRow; onClo
       <form id="event-form" className="grid gap-4 sm:grid-cols-2" onSubmit={(e) => {
         e.preventDefault(); const f = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>
         if (f.end_date! < f.start_date!) return toast.error('End date must be on or after the start date')
+        if (f.start_time && f.end_time && f.end_date === f.start_date && f.end_time <= f.start_time) return toast.error('End time must be after the start time')
         save.mutate(f)
       }}>
         <Field label="Event name" required className="sm:col-span-2"><Input name="name" defaultValue={ev?.name} required minLength={3} /></Field>
@@ -111,6 +112,8 @@ export function EventDialog({ ev, onClose, defaultKind }: { ev?: EventRow; onClo
         <Field label="Status"><Select name="status" defaultValue={ev?.status ?? 'planning'}>{['planning', 'upcoming', 'ongoing', 'completed', 'cancelled'].map((s) => <option key={s} value={s}>{s[0]!.toUpperCase() + s.slice(1)}</option>)}</Select></Field>
         <Field label="Start date" required><Input type="date" name="start_date" defaultValue={ev?.start_date} required /></Field>
         <Field label="End date" required><Input type="date" name="end_date" defaultValue={ev?.end_date} required /></Field>
+        <Field label="Start time" hint="Optional"><Input type="time" name="start_time" defaultValue={ev?.start_time?.slice(0, 5) ?? ''} /></Field>
+        <Field label="End time" hint="Optional"><Input type="time" name="end_time" defaultValue={ev?.end_time?.slice(0, 5) ?? ''} /></Field>
         <Field label="Venue"><Input name="venue" defaultValue={ev?.venue ?? ''} /></Field>
         <Field label="Event coordinator" hint="Coordinators manage the event and submit expenses but cannot approve them">
           <Select name="coordinator_id" defaultValue={ev?.coordinator_id ?? ''}><option value="">None</option>{(staff.data ?? []).filter((s) => s.status === 'active').map((s) => <option key={s.id} value={s.id}>{s.full_name}</option>)}</Select>

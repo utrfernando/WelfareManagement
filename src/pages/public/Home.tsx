@@ -4,7 +4,7 @@ import { ArrowUpRight, HeartHandshake, MapPin, Shirt, Swords, Trophy } from 'luc
 import { useOrgName, useSettings } from '@/lib/hooks'
 import { Button } from '@/components/ui'
 import { EventCard, PillLink, ProductCard, Section, usePublicEvents, useStoreProducts, type PublicEvent } from './shared'
-import { fmtDate } from '@/lib/utils'
+import { fmtDate, fmtTimeRange } from '@/lib/utils'
 
 export default function Home() {
   const org = useOrgName()
@@ -109,7 +109,7 @@ function Countdown({ e }: { e: PublicEvent }) {
           <p className="text-sm font-semibold text-brand-100">{ms > 0 ? 'Next big event' : 'Happening now'}</p>
           <p className="mt-1 font-display text-[30px] leading-tight font-extrabold sm:text-4xl">{e.name}</p>
           <p className="mt-2 flex flex-wrap items-center gap-x-3 text-[15px] text-brand-50">
-            <span>{fmtDate(e.start_date)}{e.end_date !== e.start_date && ` – ${fmtDate(e.end_date)}`}</span>
+            <span>{fmtDate(e.start_date)}{e.end_date !== e.start_date && ` – ${fmtDate(e.end_date)}`}{e.start_time && ` · ${fmtTimeRange(e.start_time, e.end_time)}`}</span>
             {e.venue && <span className="inline-flex items-center gap-1"><MapPin className="size-4" />{e.venue}</span>}
           </p>
         </div>
