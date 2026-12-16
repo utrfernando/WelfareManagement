@@ -23,7 +23,7 @@ export default function Home() {
           Looking after<br />each other<span className="text-brand-600">.</span>
         </h1>
         <div className="mt-8 flex flex-col gap-6 md:flex-row md:items-end md:justify-between">
-          <p className="max-w-md text-lg leading-relaxed text-stone-600">The {org}: celebrations, sport and support for every colleague.</p>
+          <p className="max-w-md text-lg leading-relaxed text-stone-600">{org}: celebrations, sport and support for every colleague.</p>
           <div className="flex flex-wrap gap-2.5">
             <Button asChild size="lg"><Link to="/shop">Shop merchandise</Link></Button>
             <Button asChild size="lg" variant="outline"><Link to="/events">Explore events</Link></Button>

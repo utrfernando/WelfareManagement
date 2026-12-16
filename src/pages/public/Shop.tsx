@@ -22,7 +22,7 @@ export default function Shop() {
   return (
     <div className="mx-auto max-w-7xl px-4 pt-14 pb-20 sm:px-8">
       <h1 className="font-display text-[44px] leading-[0.95] font-extrabold text-ink sm:text-[64px]">Merchandise</h1>
-      <p className="mt-3 text-lg text-stone-600">Official welfare association merchandise. All prices in LKR.</p>
+      <p className="mt-3 text-lg text-stone-600">Official UGA Arena merchandise. All prices in LKR.</p>
       {customer?.member_claim && !customer.member_verified_at && <div className="mt-4"><Notice>Your membership is awaiting verification by the welfare committee. Member prices apply once verified.</Notice></div>}
       {customer?.member_verified_at && <div className="mt-4"><Notice>You are a verified member: member prices are shown where available.</Notice></div>}
       <div className="mt-10 flex flex-wrap gap-2">

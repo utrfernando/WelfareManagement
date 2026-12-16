@@ -32,7 +32,7 @@ export function useSettings() {
 
 export function useOrgName() {
   const s = useSettings()
-  return (s.data?.org_name as string | undefined) ?? 'Welfare Association'
+  return (s.data?.org_name as string | undefined) ?? 'UGA Arena'
 }
 
 export function useStaffList() {

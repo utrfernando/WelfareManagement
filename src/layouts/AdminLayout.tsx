@@ -84,7 +84,7 @@ export default function AdminLayout() {
         <Logo />
         <div className="min-w-0">
           <p className="font-display text-[19px] leading-tight font-extrabold text-white">UGA Arena</p>
-          <p className="truncate text-xs text-white/45">{org}</p>
+          <p className="truncate text-xs text-white/45">{org === 'UGA Arena' ? 'Staff welfare association' : org}</p>
         </div>
       </Link>
       <nav className="relative flex-1 space-y-6 overflow-y-auto px-3 pb-6 [scrollbar-color:rgb(255_255_255/0.15)_transparent] [scrollbar-width:thin]" aria-label="Main">

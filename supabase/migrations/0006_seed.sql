@@ -139,7 +139,7 @@ insert into public.product_categories (name, slug, sort_order) values
   ('Water Bottles','water-bottles',50), ('Hoodies','hoodies',60), ('Accessories','accessories',70), ('Other Merchandise','other',80);
 
 insert into public.system_settings (key, value, is_public) values
-  ('org_name', '"Company Welfare Association"', true),
+  ('org_name', '"UGA Arena"', true),
   ('org_tagline', '"Looking after each other, together."', true),
   ('org_about', '"We are the welfare association of our company: we organise celebrations, sports, support for colleagues in need and official merchandise."', true),
   ('contact', '{"email":"","phone":"","address":""}', true),
