@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import { useParams } from 'react-router-dom'
+import { useNavigate, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { KeyRound, Mail, Pencil } from 'lucide-react'
+import { KeyRound, Mail, Pencil, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuth } from '@/lib/auth'
 import { rpc, supabase, unwrap } from '@/lib/supabase'
@@ -11,7 +11,7 @@ import { BackLink } from '@/layouts/AdminLayout'
 import { Avatar, Badge, Button, Card, CardBody, CardHeader, Checkbox, DescList, Dialog, EmptyState, Field, Input, LoadingBlock, Notice, PageHeader, Select, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui'
 import { errMsg, fmtDateTime, titleCase } from '@/lib/utils'
 import { UserDialog, useUsersData, type UserRow } from './Users'
-import { LoginDetailsDialog, sendResetLink, SetPasswordDialog, type LoginDetails } from '@/components/UserPasswords'
+import { DeleteUserDialog, LoginDetailsDialog, sendResetLink, SetPasswordDialog, type LoginDetails } from '@/components/UserPasswords'
 
 export default function UserProfile() {
   const { id } = useParams()
@@ -20,6 +20,8 @@ export default function UserProfile() {
   const u = users.data?.find((x) => x.id === id)
   const [editing, setEditing] = useState(false)
   const [settingPw, setSettingPw] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const nav = useNavigate()
   const [details, setDetails] = useState<LoginDetails | null>(null)
   const effective = useQuery({ enabled: !!id, queryKey: ['effective', id], queryFn: () => rpc<string[]>('user_effective_permissions', { p_user: id }) })
   const activity = useQuery({ enabled: !!id, queryKey: ['activity', id], queryFn: async () =>
@@ -39,7 +41,9 @@ export default function UserProfile() {
           {can('user_management', 'edit') && (isSuperAdmin || (u.system_roles?.level ?? 3) > 2 || u.id === staff?.id) && <>
             <Button variant="outline" onClick={() => setSettingPw(true)}><KeyRound />Set password</Button>
             <Button variant="outline" onClick={async () => { try { await sendResetLink(u); toast.success('Reset link sent to ' + u.email) } catch (e) { toast.error(errMsg(e)) } }}><Mail />Email reset link</Button></>}
-          {canEdit && <Button variant="outline" onClick={() => setEditing(true)}><Pencil />Edit</Button>}</div>} />
+          {canEdit && <Button variant="outline" onClick={() => setEditing(true)}><Pencil />Edit</Button>}
+          {can('user_management', 'delete') && u.id !== staff?.id && !isSA && (isSuperAdmin || (u.system_roles?.level ?? 3) > 2) &&
+            <Button variant="outline" className="text-red-600" onClick={() => setDeleting(true)}><Trash2 />Delete</Button>}</div>} />
       <Tabs defaultValue="profile">
         <TabsList>
           <TabsTrigger value="profile">Profile</TabsTrigger>
@@ -85,6 +89,7 @@ export default function UserProfile() {
       {editing && <UserDialog user={u as UserRow} roles={roles.data ?? []} onClose={() => setEditing(false)} />}
       {settingPw && <SetPasswordDialog user={u} onClose={() => setSettingPw(false)} onDone={(d) => { setSettingPw(false); setDetails(d) }} />}
       {details && <LoginDetailsDialog details={details} onClose={() => setDetails(null)} />}
+      {deleting && <DeleteUserDialog user={u} onClose={() => setDeleting(false)} onDeleted={() => { users.refetch(); nav('/admin/users') }} />}
     </div>
   )
 }

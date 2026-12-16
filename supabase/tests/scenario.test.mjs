@@ -231,6 +231,19 @@ await step('admins create ready-to-use logins and set passwords', async () => {
   await rejects(as(SA, `select admin_set_email($1,'events@test.lk')`, [id]), /already uses/)
   await rejects(as(SA, `select admin_set_email($1,'not-an-email')`, [id]), /valid email/)
   await rejects(as(E, `select admin_set_email($1,'x2@test.lk')`, [id]))
+  // permanent delete
+  await rejects(as(SA, `select admin_delete_user($1,'wrong.name')`, [id]), /to confirm/)
+  await rejects(as(E, `select admin_delete_user($1,'new.person')`, [id]))
+  await rejects(as(SA, `select admin_delete_user($1,'x')`, [SA]), /own account/)
+  const author = (await db.query(`select submitted_by from expense_transactions where submitted_by <> $1 limit 1`, [SA])).rows[0]?.submitted_by
+  if (author) {
+    const un = (await db.query(`select username from users where id = $1`, [author])).rows[0].username
+    await rejects(as(SA, `select admin_delete_user($1,$2)`, [author, un]), /Deactivate it instead/)
+    assert.equal(Number((await db.query(`select count(*) n from users where id = $1`, [author])).rows[0].n), 1)
+  }
+  await as(SA, `select admin_delete_user($1,'new.person')`, [id])
+  assert.equal(Number((await db.query(`select (select count(*) from users where id = $1) + (select count(*) from auth.users where id = $1) + (select count(*) from auth.identities where user_id = $1) n`, [id])).rows[0].n), 0)
+  assert.equal(Number((await db.query(`select count(*) n from audit_logs where action = 'user.deleted' and entity_id = $1`, [id])).rows[0].n), 1)
 })
 
 // --- reports --------------------------------------------------------------------------

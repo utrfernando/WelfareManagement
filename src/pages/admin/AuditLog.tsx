@@ -9,11 +9,19 @@ type Log = { id: number; action: string; entity_type: string | null; entity_id: 
 export default function AuditLog() {
   const [f, setF] = useState({ entity: '', from: '', to: '' })
   const q = useQuery({ queryKey: ['audit', f], queryFn: async () => {
-    let qb = supabase.from('audit_logs').select('*, users(full_name)').order('created_at', { ascending: false }).limit(1000)
+    let qb = supabase.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(1000)
     if (f.entity) qb = qb.eq('entity_type', f.entity)
     if (f.from) qb = qb.gte('created_at', f.from)
     if (f.to) qb = qb.lte('created_at', f.to + 'T23:59:59')
-    return unwrap(await qb) as unknown as Log[]
+    const rows = unwrap(await qb) as unknown as (Omit<Log, 'users'> & { user_id: string | null })[]
+    // names are looked up separately: entries keep the id of people whose account was later deleted
+    const ids = [...new Set(rows.map((r) => r.user_id).filter(Boolean))] as string[]
+    const names = new Map<string, string>()
+    for (let i = 0; i < ids.length; i += 200) {
+      const us = unwrap(await supabase.from('users').select('id, full_name').in('id', ids.slice(i, i + 200))) as { id: string; full_name: string }[]
+      us.forEach((u) => names.set(u.id, u.full_name))
+    }
+    return rows.map((r) => ({ ...r, users: r.user_id ? { full_name: names.get(r.user_id) ?? 'Deleted user' } : null })) as Log[]
   } })
   const [open, setOpen] = useState<Log | null>(null)
   const entities = ['users', 'system_roles', 'welfare_positions', 'welfare_members', 'committee_terms', 'committee_assignments', 'events', 'income_transactions', 'expense_transactions',

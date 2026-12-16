@@ -135,3 +135,34 @@ export function ChangePasswordGate() {
     </Dialog>
   )
 }
+
+/** Permanently delete an account: the admin must type the username to confirm */
+export function DeleteUserDialog({ user, onClose, onDeleted }: { user: { id: string; full_name: string; username: string; email: string }; onClose: () => void; onDeleted: () => void }) {
+  const [typed, setTyped] = useState('')
+  const [busy, setBusy] = useState(false)
+  const ok = typed.trim().toLowerCase() === user.username.toLowerCase()
+  async function del() {
+    setBusy(true)
+    try {
+      await rpc('admin_delete_user', { p_user: user.id, p_confirm_username: typed.trim() })
+      toast.success(`${user.full_name}'s account was deleted`)
+      onDeleted()
+    } catch (err) { toast.error(errMsg(err)) } finally { setBusy(false) }
+  }
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()} title={`Delete ${user.full_name} permanently?`} description="This cannot be undone."
+      footer={<><Button variant="outline" onClick={onClose}>Cancel</Button><Button variant="destructive" disabled={!ok} loading={busy} onClick={del}>Delete permanently</Button></>}>
+      <div className="space-y-4 text-sm">
+        <ul className="list-disc space-y-1 pl-5 text-stone-700">
+          <li>The login <b>{user.email}</b> stops working and is removed, with their permissions and event access.</li>
+          <li>Their welfare member record and any shop orders are kept.</li>
+          <li>The audit log keeps a note of who was deleted, and when.</li>
+          <li>People who recorded, approved or collected money can’t be deleted, so that history keeps its author. <b>Deactivate</b> them instead.</li>
+        </ul>
+        <Field label={`Type the username “${user.username}” to confirm`}>
+          <Input value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" autoFocus />
+        </Field>
+      </div>
+    </Dialog>
+  )
+}

@@ -5,7 +5,7 @@ import { MoreHorizontal, Plus, ShieldCheck } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuth } from '@/lib/auth'
 import { rpc, supabase, unwrap } from '@/lib/supabase'
-import { generatePassword, LoginDetailsDialog, PasswordField, passwordProblem, sendResetLink, SetPasswordDialog, type LoginDetails } from '@/components/UserPasswords'
+import { DeleteUserDialog, generatePassword, LoginDetailsDialog, PasswordField, passwordProblem, sendResetLink, SetPasswordDialog, type LoginDetails } from '@/components/UserPasswords'
 import { useAction } from '@/lib/hooks'
 import { Avatar, Badge, Button, Card, Checkbox, DataTable, Dialog, Dropdown, Field, Input, Notice, PageHeader, Select, StatusBadge, Tabs, TabsList, TabsTrigger, useConfirm, type Column } from '@/components/ui'
 import { errMsg, fmtDateTime } from '@/lib/utils'
@@ -41,6 +41,7 @@ export default function Users() {
   const [position, setPosition] = useState('')
   const [editing, setEditing] = useState<UserRow | 'new' | null>(null)
   const [settingPw, setSettingPw] = useState<UserRow | null>(null)
+  const [deleting, setDeleting] = useState<UserRow | null>(null)
   const [details, setDetails] = useState<LoginDetails | null>(null)
   const posMap = positionsByMember.data ?? new Map<string, string[]>()
   const allPositions = useMemo(() => [...new Set([...posMap.values()].flat())].sort(), [posMap])
@@ -87,6 +88,8 @@ export default function Users() {
           { label: 'Activate', onSelect: () => setStatus.mutate({ u, status: 'active' }), hidden: !editable(u) || u.status === 'active' },
           { label: 'Deactivate', danger: true, hidden: !editable(u) || u.status === 'inactive' || !can('user_management', 'delete') || u.system_roles?.key === 'super_admin',
             onSelect: async () => { if (await confirm({ title: `Deactivate ${u.full_name}?`, description: 'They will be signed out of all features immediately. History is kept.', destructive: true, confirmLabel: 'Deactivate' })) setStatus.mutate({ u, status: 'inactive' }) } },
+          { label: 'Delete permanently…', danger: true, onSelect: () => setDeleting(u),
+            hidden: !can('user_management', 'delete') || u.id === staff?.id || u.system_roles?.key === 'super_admin' || (!isSuperAdmin && (u.system_roles?.level ?? 3) <= 2) },
         ]} />
       </div>) },
   ]
@@ -116,6 +119,7 @@ export default function Users() {
       {editing && <UserDialog user={editing === 'new' ? null : editing} roles={roles.data ?? []} onClose={() => setEditing(null)} onCreated={setDetails} />}
       {settingPw && <SetPasswordDialog user={settingPw} onClose={() => setSettingPw(null)} onDone={(d) => { setSettingPw(null); setDetails(d) }} />}
       {details && <LoginDetailsDialog details={details} onClose={() => setDetails(null)} />}
+      {deleting && <DeleteUserDialog user={deleting} onClose={() => setDeleting(null)} onDeleted={() => { setDeleting(null); users.refetch() }} />}
     </div>
   )
 }
