@@ -223,6 +223,14 @@ await step('admins create ready-to-use logins and set passwords', async () => {
   await rejects(as(E, `select admin_set_password($1,'Another2026y',true)`, [id]))
   await as(id, `select password_changed()`)
   assert.equal((await db.query(`select must_change_password m from users where id = $1`, [id])).rows[0].m, false)
+  // change of login email
+  await as(SA, `select admin_set_email($1,'Renamed.Person@Test.lk')`, [id])
+  const emails = (await db.query(`select a.email ae, u.email ue, i.identity_data->>'email' ie from auth.users a join users u on u.id = a.id
+    join auth.identities i on i.user_id = a.id where a.id = $1`, [id])).rows[0]
+  assert.deepEqual([emails.ae, emails.ue, emails.ie], ['renamed.person@test.lk', 'renamed.person@test.lk', 'renamed.person@test.lk'])
+  await rejects(as(SA, `select admin_set_email($1,'events@test.lk')`, [id]), /already uses/)
+  await rejects(as(SA, `select admin_set_email($1,'not-an-email')`, [id]), /valid email/)
+  await rejects(as(E, `select admin_set_email($1,'x2@test.lk')`, [id]))
 })
 
 // --- reports --------------------------------------------------------------------------

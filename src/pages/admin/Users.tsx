@@ -124,6 +124,9 @@ export function UserDialog({ user, roles, onClose, onCreated }: { user: UserRow 
   const { isSuperAdmin } = useAuth()
   const members = useQuery({ queryKey: ['members-active'], queryFn: async () => unwrap(await supabase.from('welfare_members').select('id, full_name, member_no, department').eq('status', 'active').order('full_name')) })
   const assignable = roles.filter((r) => r.is_active && r.key !== 'super_admin' && (isSuperAdmin || r.level > 2))
+  const { staff } = useAuth()
+  // same rule as the database: only the Super Admin changes administrators' emails
+  const canChangeEmail = !user || user.id === staff?.id || isSuperAdmin || (user.system_roles?.level ?? 3) > 2
   const [pw, setPw] = useState(() => generatePassword())
   const [mustChange, setMustChange] = useState(true)
   const save = useAction(async (f: Record<string, string>) => {
@@ -135,6 +138,8 @@ export function UserDialog({ user, roles, onClose, onCreated }: { user: UserRow 
       onCreated?.({ full_name: f.full_name!.trim(), username: f.username!.trim().toLowerCase(), email: f.email!.trim().toLowerCase(), password: pw, mustChange })
       return
     }
+    const newEmail = f.email?.trim().toLowerCase()
+    if (newEmail && newEmail !== user.email.toLowerCase()) await rpc('admin_set_email', { p_user: user.id, p_email: newEmail })
     await rpc('admin_update_user', { p_user: user.id, p_full_name: f.full_name, p_username: f.username, p_contact: f.contact || null, p_role_id: f.role,
       p_member_id: f.member || null, p_status: f.status, p_avatar_url: null })
   }, { success: user ? 'User updated' : 'User created. They can sign in straight away.', invalidate: [['users']], onDone: onClose })
@@ -145,7 +150,8 @@ export function UserDialog({ user, roles, onClose, onCreated }: { user: UserRow 
       <form id="user-form" className="grid gap-4 sm:grid-cols-2" onSubmit={(e) => { e.preventDefault(); save.mutate(Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>) }}>
         <Field label="Full name" required><Input name="full_name" defaultValue={user?.full_name} required minLength={2} /></Field>
         <Field label="Username" required><Input name="username" defaultValue={user?.username} required pattern="[A-Za-z0-9._\-]{3,32}" /></Field>
-        {!user && <Field label="Email" required><Input name="email" type="email" required /></Field>}
+        <Field label="Email" required hint={user ? 'Their login email. The new address works straight away; the old one stops working.' : undefined}>
+          <Input name="email" type="email" required defaultValue={user?.email} disabled={!!user && !canChangeEmail} /></Field>
         {!user && <div className="sm:col-span-2 space-y-2"><PasswordField value={pw} onChange={setPw} label="Password" />
           <Checkbox label="Ask them to choose their own password when they first sign in (recommended)" checked={mustChange} onChange={(e) => setMustChange(e.target.checked)} /></div>}
         <Field label="Contact number"><Input name="contact" defaultValue={user?.contact_number ?? ''} /></Field>
