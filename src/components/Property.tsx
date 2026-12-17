@@ -56,6 +56,30 @@ export function PropertyBadge({ id, className }: { id?: string | null; className
   )
 }
 
+/**
+ * Merchandise and its stock are kept at Head Office. Returns the property name when the person is
+ * looking at a property other than Head Office (header switcher, or they don't see Head Office at
+ * all), so stock pages can say there is nothing for that property; null otherwise.
+ */
+export function useNotHeadOffice(): string | null {
+  const { viewProperty, properties } = useAuth()
+  const sel = viewProperty ? properties.find((p) => p.id === viewProperty) : null
+  if (sel) return sel.kind === 'head_office' ? null : sel.name
+  if (properties.length && !properties.some((p) => p.kind === 'head_office')) return properties.map((p) => p.name).join(', ')
+  return null
+}
+
+/** Shown instead of Head Office stock when a property is selected. */
+export function HeadOfficeOnly({ name, what }: { name: string; what: string }) {
+  return (
+    <div className="rounded-3xl bg-white p-8 text-center shadow-sm">
+      <Building2 className="mx-auto size-8 text-stone-400" />
+      <p className="mt-3 font-display text-lg font-bold">Nothing for {name} here</p>
+      <p className="mx-auto mt-1 max-w-md text-sm text-stone-500">{what} are kept and managed by Head Office, so {name} has none of its own. Choose Head Office in the header to see them.</p>
+    </div>
+  )
+}
+
 /** Apply the header switcher to a Supabase list query (no-op when "All properties" is selected). */
 export function byProperty<Q extends { eq: (col: string, v: string) => Q }>(q: Q, viewProperty: string | null, column = 'property_id'): Q {
   return viewProperty ? q.eq(column, viewProperty) : q
