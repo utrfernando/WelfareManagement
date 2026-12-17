@@ -139,6 +139,16 @@ export function UserDialog({ user, roles, onClose, onCreated }: { user: UserRow 
   const { defaultProperty, multiProperty } = useAuth()
   const [propertyId, setPropertyId] = useState(user?.property_id ?? defaultProperty ?? '')
   const [allProps, setAllProps] = useState(!!user?.all_properties)
+  // kept in state, not read from the list: the member list may still be loading when the form opens,
+  // and saving then must not quietly unlink them
+  const [memberId, setMemberId] = useState(user?.welfare_member_id ?? '')
+  const memberOptions = useMemo(() => {
+    const list = members.data ?? []
+    // the current link stays visible even if that member is no longer active
+    if (user?.welfare_member_id && user.welfare_members && !list.some((m) => m.id === user.welfare_member_id))
+      return [{ id: user.welfare_member_id, full_name: user.welfare_members.full_name, member_no: user.welfare_members.member_no }, ...list]
+    return list
+  }, [members.data, user])
   const save = useAction(async (f: Record<string, string>) => {
     if (!user) {
       const problem = passwordProblem(pw); if (problem) throw new Error(problem)
@@ -180,9 +190,10 @@ export function UserDialog({ user, roles, onClose, onCreated }: { user: UserRow 
           </Select>
         </Field>)}
         <Field label="Linked welfare member" hint="Position permissions flow from this member's committee appointment">
-          <Select name="member" defaultValue={user?.welfare_member_id ?? ''}>
+          <Select name="member" value={memberId} onChange={(e) => setMemberId(e.target.value)}>
             <option value="">Not linked</option>
-            {(members.data ?? []).map((m) => <option key={m.id} value={m.id}>{m.full_name} · {m.member_no}</option>)}
+            {memberId && !memberOptions.some((m) => m.id === memberId) && <option value={memberId}>Loading…</option>}
+            {memberOptions.map((m) => <option key={m.id} value={m.id}>{m.full_name} · {m.member_no}</option>)}
           </Select>
         </Field>
         {user && user.system_roles?.key === 'super_admin' && <input type="hidden" name="status" value="active" />}
