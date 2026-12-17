@@ -3,7 +3,7 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-do
 import { useQuery } from '@tanstack/react-query'
 import {
   ArrowUpRight, Bell, Building2, HandCoins, Boxes, CalendarDays, ChevronDown, ChevronLeft, ClipboardCheck, CreditCard, Crown, FileBarChart, HeartHandshake, KeyRound, LayoutDashboard,
-  LogOut, Menu, Network, Package, Receipt, ScrollText, Settings, ShieldCheck, ShoppingBag, Store, Swords, Trophy, User, UserCog, Users, Wallet, X,
+  LogOut, Megaphone, Menu, Network, Package, Receipt, ScrollText, Settings, ShieldCheck, ShoppingBag, Store, Swords, Trophy, User, UserCog, Users, Wallet, X,
 } from 'lucide-react'
 import { useAuth } from '@/lib/auth'
 import { supabase, rpc } from '@/lib/supabase'
@@ -53,6 +53,7 @@ export default function AdminLayout() {
       { to: '/admin/members', label: 'Members', icon: HeartHandshake, show: can('members') },
       { to: '/admin/committees', label: 'Annual Committees', icon: ClipboardCheck, show: can('committees') },
       { to: '/admin/organisation', label: 'Organisation Chart', icon: Network, show: true },
+      { to: '/admin/notices', label: 'Notice Board', icon: Megaphone, show: can('committees') },
     ] },
     { title: 'Events', items: [
       { to: '/admin/events', label: 'All Events', icon: CalendarDays, show: anyEvents },

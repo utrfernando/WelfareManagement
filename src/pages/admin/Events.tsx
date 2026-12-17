@@ -16,6 +16,7 @@ export type EventRow = {
   status: string; is_public: boolean; is_featured: boolean; duplicated_from: string | null; committee_term_id: string | null
   event_categories?: { name: string } | null
   property_id?: string
+  rsvp_open?: boolean
 }
 const KIND_LABEL: Record<string, string> = { awurudu: 'Awurudu Uthsawaya', sports: 'UGA Battle', general: 'Welfare event' }
 
@@ -84,7 +85,7 @@ export function EventDialog({ ev, onClose, defaultKind }: { ev?: EventRow; onClo
   const allowedCats = (cats.data ?? []).filter((c) => ev || canAny(['events', 'create'], [c.kind === 'awurudu' ? 'awurudu' : c.kind === 'sports' ? 'uga_battle' : 'events', 'create']))
   const save = useAction(async (f: Record<string, string>) => {
     const row = { name: f.name!.trim(), category_id: f.category_id, description: f.description || null, banner_url: banner || null, start_date: f.start_date, end_date: f.end_date, start_time: f.start_time || null, end_time: f.end_time || null,
-      venue: f.venue || null, coordinator_id: f.coordinator_id || null, status: f.status, is_public: f.is_public === 'on', is_featured: f.is_featured === 'on',
+      venue: f.venue || null, coordinator_id: f.coordinator_id || null, status: f.status, is_public: f.is_public === 'on', is_featured: f.is_featured === 'on', rsvp_open: f.rsvp_open === 'on',
       ...(propertyId ? { property_id: propertyId } : {}) }
     if (ev) {
       unwrap(await supabase.from('events').update(row).eq('id', ev.id).select('id').single())
@@ -130,9 +131,10 @@ export function EventDialog({ ev, onClose, defaultKind }: { ev?: EventRow; onClo
         <Field label="Event banner" hint="JPG/PNG/WebP up to 5 MB" className="sm:col-span-2">
           <div className="flex items-center gap-3">{banner && <img src={banner} alt="" className="h-14 w-24 rounded object-cover" />}<Input type="file" accept="image/*" onChange={(e) => onBanner(e.target.files?.[0])} /></div>
         </Field>
-        <div className="flex gap-6 sm:col-span-2">
+        <div className="flex flex-wrap gap-x-6 gap-y-2 sm:col-span-2">
           <Checkbox name="is_public" label="Show on public website" defaultChecked={ev?.is_public} />
           <Checkbox name="is_featured" label="Featured" defaultChecked={ev?.is_featured} />
+          <Checkbox name="rsvp_open" label="Take sign-ups on the website" defaultChecked={ev?.rsvp_open} />
         </div>
       </form>
     </Dialog>

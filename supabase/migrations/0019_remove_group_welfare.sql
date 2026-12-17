@@ -1,4 +1,4 @@
-﻿-- =====================================================================
+-- =====================================================================
 -- UGA Arena 0019 : no separate "All Properties" welfare
 --   Head Office and each property run their own welfare. People who can see
 --   all properties still get combined totals through the property switcher.

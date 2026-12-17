@@ -10,6 +10,7 @@ import { Logo } from '@/components/Logo'
 const links = [
   { to: '/', label: 'Home' },
   { to: '/events', label: 'Events' },
+  { to: '/committee', label: 'Committee' },
   { to: '/shop', label: 'Shop' },
   { to: '/track', label: 'Track order' },
   { to: '/contact', label: 'Contact' },

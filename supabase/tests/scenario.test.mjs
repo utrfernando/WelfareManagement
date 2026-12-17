@@ -431,4 +431,39 @@ await step('only the Super Admin grants access to all properties', async () => {
   const acc = await one(SA, `select my_access()`); assert.equal(acc.properties.length, 9, JSON.stringify(acc.properties.map(p=>p.code)))
 })
 
+// --- public website ----------------------------------------------------------------
+await step('visitors sign up for an open public event, once per name', async () => {
+  await db.query(`update events set is_public = true, rsvp_open = false, end_date = greatest(end_date, current_date) where id = $1`, [awurudu])
+  await rejects(as(null, `select rsvp_event($1,'Nimal Perera','RIVA',null,null,1)`, [awurudu]), /closed/)
+  await db.query(`update events set rsvp_open = true where id = $1`, [awurudu])
+  const r = await one(null, `select rsvp_event($1,'Nimal  Perera','riva','Kitchen','077',2)`, [awurudu])
+  assert.equal(r.going, 3)
+  await rejects(as(null, `select rsvp_event($1,'nimal perera','RIVA',null,null,0)`, [awurudu]), /already/)
+  await rejects(as(null, `select rsvp_event($1,'Someone','NOPE',null,null,0)`, [awurudu]), /property/)
+  await rejects(as(null, `select rsvp_event($1,'Big Group','HO',null,null,9)`, [awurudu]), /5 guests/)
+  assert.equal(await one(null, `select going from public_events where id = $1`, [awurudu]), 3)
+  await rejects(as(null, `select * from event_rsvps`))
+  assert.equal(Number(await one(T, `select count(*) from event_rsvps where event_id = $1`, [awurudu])), 1)
+})
+await step('event managers add gallery photos that visitors can see', async () => {
+  await rejects(as(R, `insert into event_photos (event_id, url) values ($1, 'https://x/y.jpg')`, [awurudu]))
+  await as(T, `insert into event_photos (event_id, url, caption) values ($1, 'https://x/y.jpg', 'Tug of war')`, [awurudu])
+  assert.equal(await one(null, `select caption from public_event_photos where event_id = $1`, [awurudu]), 'Tug of war')
+  assert.equal(await one(null, `select photo_count from public_events where id = $1`, [awurudu]), 1)
+})
+await step('the public committee page lists serving committees by property', async () => {
+  const rows = await as(null, `select property, position, full_name from public_committee`)
+  assert.ok(rows.some((r) => r.property === 'Head Office' && r.position === 'Secretary'))
+  await rejects(as(null, `select * from welfare_members`).then((r) => { if (!r.length) throw new Error('hidden') }))
+})
+await step('notices: property committees post for their own property; visitors see current public ones', async () => {
+  await as(T, `insert into notices (title, body, property_id) values ('Company-wide notice', 'Hello', null)`)
+  await as(T, `insert into notices (title, property_id, is_public) values ('Committee only', $1, false)`, [HO])
+  await as(T, `insert into notices (title, property_id, publish_from) values ('Not yet', $1, current_date + 3)`, [HO])
+  await rejects(as(R, `insert into notices (title, property_id) values ('Riva posting for HO', $1)`, [HO]))
+  const pub = (await as(null, `select title from public_notices`)).map((r) => r.title)
+  assert.deepEqual(pub, ['Company-wide notice'])
+  await rejects(as(null, `insert into notices (title) values ('spam')`))
+})
+
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`)

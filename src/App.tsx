@@ -11,6 +11,8 @@ const L = (f: () => Promise<{ default: React.ComponentType }>) => lazy(f)
 // Public site & store
 const Home = L(() => import('@/pages/public/Home'))
 const PublicEvents = L(() => import('@/pages/public/Events'))
+const EventPage = L(() => import('@/pages/public/EventPage'))
+const CommitteePage = L(() => import('@/pages/public/Committee'))
 const Shop = L(() => import('@/pages/public/Shop'))
 const ProductPage = L(() => import('@/pages/public/Product'))
 const Cart = L(() => import('@/pages/public/Cart'))
@@ -29,6 +31,7 @@ const Users = L(() => import('@/pages/admin/Users'))
 const UserProfile = L(() => import('@/pages/admin/UserProfile'))
 const AccessControl = L(() => import('@/pages/admin/AccessControl'))
 const Properties = L(() => import('@/pages/admin/Properties'))
+const NoticesAdmin = L(() => import('@/pages/admin/Notices'))
 const Events = L(() => import('@/pages/admin/Events'))
 const EventDetail = L(() => import('@/pages/admin/EventDetail'))
 const Finance = L(() => import('@/pages/admin/Finance'))
@@ -75,6 +78,8 @@ export default function App() {
         <Route element={<PublicLayout />}>
           <Route index element={<Home />} />
           <Route path="events" element={<PublicEvents />} />
+          <Route path="events/:slug" element={<EventPage />} />
+          <Route path="committee" element={<CommitteePage />} />
           <Route path="shop" element={<Shop />} />
           <Route path="shop/:slug" element={<ProductPage />} />
           <Route path="cart" element={<Cart />} />
@@ -94,6 +99,7 @@ export default function App() {
           <Route path="members" element={<Guard need={[['members', 'view']]}><Members /></Guard>} />
           <Route path="committees" element={<Guard need={[['committees', 'view']]}><Committees /></Guard>} />
           <Route path="organisation" element={<OrgChart />} />
+        <Route path="notices" element={<Guard need={[['committees', 'view']]}><NoticesAdmin /></Guard>} />
           <Route path="users" element={<Guard need={[['user_management', 'view']]}><Users /></Guard>} />
           <Route path="users/:id" element={<Guard need={[['user_management', 'view']]}><UserProfile /></Guard>} />
           <Route path="access" element={<Guard allow={(a) => a.isSuperAdmin}><AccessControl /></Guard>} />

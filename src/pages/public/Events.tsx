@@ -1,11 +1,13 @@
-﻿import { useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { EventCard, Section, usePublicEvents } from './shared'
 import { LoadingBlock } from '@/components/ui'
 import { cn } from '@/lib/utils'
 
 export default function PublicEvents() {
   const q = usePublicEvents()
-  const [prop, setProp] = useState('')
+  const [params, setParams] = useSearchParams()
+  const prop = (params.get('property') ?? '').toUpperCase()
+  const setProp = (code: string) => setParams(code ? { property: code } : {}, { replace: true })
   const today = new Date().toISOString().slice(0, 10)
   // properties that have public events; group-wide events show under every property
   const props = [...new Map((q.data ?? []).filter((e) => e.property && e.property_kind !== 'group').map((e) => [e.property_code!, e.property!])).entries()]
