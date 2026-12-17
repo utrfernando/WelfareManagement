@@ -46,8 +46,12 @@ export default function ProductPage() {
       <Link to="/shop" className="mb-4 inline-flex items-center gap-1 text-sm text-stone-500 hover:text-brand-800"><ChevronLeft className="size-4" />Shop</Link>
       <div className="grid gap-10 md:grid-cols-2">
         <div>
-          <div className="aspect-square overflow-hidden rounded-2xl bg-stone-100">{images[img] ? <img src={images[img]} alt={p.name} className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center font-display text-7xl text-stone-300">{p.name[0]}</div>}</div>
-          {images.length > 1 && <div className="mt-3 flex gap-2">{images.map((u, i) => <button key={u} onClick={() => setImg(i)} className={cn('size-16 overflow-hidden rounded-lg border-2 cursor-pointer', i === img ? 'border-brand-700' : 'border-transparent')}><img src={u} alt="" className="h-full w-full object-cover" /></button>)}</div>}
+          {/* whole picture shown (posters are not cropped) */}
+          <div className="aspect-[4/5] overflow-hidden rounded-2xl bg-stone-100">{images[img] ? <img src={images[img]} alt={p.name} className="h-full w-full object-contain" /> : <div className="flex h-full items-center justify-center font-display text-7xl text-stone-300">{p.name[0]}</div>}</div>
+          {/* all photos four across; tap one to show it large */}
+          {images.length > 1 && <div className="mt-3 grid grid-cols-4 gap-2">{images.map((u, i) => (
+            <button key={u} onClick={() => setImg(i)} aria-label={`Photo ${i + 1}`} className={cn('aspect-square overflow-hidden rounded-xl border-2 bg-stone-100 cursor-pointer transition', i === img ? 'border-brand-700' : 'border-transparent hover:border-stone-300')}>
+              <img src={u} alt="" loading="lazy" className="h-full w-full object-cover" /></button>))}</div>}
         </div>
         <div>
           <p className="text-sm text-stone-500">{p.category} · {p.code}</p>
