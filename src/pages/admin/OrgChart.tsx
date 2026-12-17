@@ -12,13 +12,13 @@ type Pos = { id: string; name: string; description: string | null; reports_to: s
 type Holder = { id: string; position_id: string; welfare_members: { full_name: string; avatar_url: string | null; email: string | null; contact_number: string | null; department: string | null } | null }
 
 export default function OrgChart() {
-  const { can } = useAuth()
+  const { can, multiProperty } = useAuth()
   const term = useQuery({ queryKey: ['active-term'], queryFn: async () => unwrap(await supabase.from('committee_terms').select('*').eq('status', 'active').maybeSingle()) })
   const positions = useQuery({ queryKey: ['positions'], queryFn: async () => unwrap(await supabase.from('welfare_positions').select('*').order('sort_order')) as Pos[] })
   const holders = useQuery({ enabled: !!term.data, queryKey: ['assignments', term.data?.id], queryFn: async () =>
     unwrap(await supabase.from('committee_assignments').select('id, position_id, is_active, welfare_members(full_name, avatar_url, email, contact_number, department)').eq('term_id', term.data!.id).eq('is_active', true)) as unknown as Holder[] })
   const [moving, setMoving] = useState<Pos | null>(null)
-  const canArrange = can('committees', 'edit')
+  const canArrange = can('committees', 'edit') && multiProperty // positions are shared by every property
 
   if (positions.isLoading || term.isLoading) return <LoadingBlock rows={6} />
   const active = (positions.data ?? []).filter((p) => p.is_active)

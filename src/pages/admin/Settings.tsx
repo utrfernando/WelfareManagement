@@ -9,9 +9,9 @@ import { Button, Card, CardBody, CardHeader, Checkbox, Dialog, Field, Input, Not
 import { errMsg, fmtDateTime } from '@/lib/utils'
 
 export default function Settings() {
-  const { can, isSuperAdmin } = useAuth()
+  const { can, isSuperAdmin, multiProperty } = useAuth()
   const s = useSettings()
-  const editable = can('system_settings', 'edit')
+  const editable = can('system_settings', 'edit') && multiProperty // site settings are shared by every property
   const save = useAction(async (entries: [string, unknown][]) => { for (const [k, v] of entries) await rpc('update_setting', { p_key: k, p_value: v }) },
     { success: 'Settings saved', invalidate: [['settings']] })
   if (!s.data) return null

@@ -9,7 +9,7 @@ import { PAYMENT_METHODS, TransactionDetail, TransactionDialog, txnColumns, useT
 import { titleCase } from '@/lib/utils'
 
 export default function Finance() {
-  const { can, staff } = useAuth()
+  const { can, staff, multiProperty } = useAuth()
   const [params, setParams] = useSearchParams()
   const tab = params.get('tab') ?? 'all'
   const q = useTransactions()
@@ -26,7 +26,7 @@ export default function Finance() {
     <div>
       <PageHeader title="Financial transactions" description="Only approved transactions count towards official totals. Rejected and pending entries stay visible for audit."
         actions={<>
-          {can('financial_management', 'edit') && <CategoriesButton />}
+          {can('financial_management', 'edit') && multiProperty && <CategoriesButton />}{/* categories are shared by every property */}
           {canAddIncome && <Button variant="outline" onClick={() => setAdding('income')}><Plus />Record income</Button>}
           <Button onClick={() => setAdding('expense')}><Plus />Submit expense</Button>
         </>} />
