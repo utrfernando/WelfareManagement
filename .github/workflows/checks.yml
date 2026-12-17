@@ -1,0 +1,29 @@
+# Runs on every push and pull request: the database scenario tests (in-memory Postgres,
+# never the live database), the TypeScript check, a production build and a security audit.
+# Needs no secrets.
+name: Checks
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Database tests and typecheck
+        run: npm test
+      - name: Build
+        run: npx vite build
+      - name: Security audit (high and critical)
+        run: npm audit --omit=dev --audit-level=high
