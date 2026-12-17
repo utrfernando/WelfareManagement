@@ -24,11 +24,17 @@ export default function Events() {
   const { canAny, can, viewProperty } = useAuth()
   const [params, setParams] = useSearchParams()
   const kind = params.get('kind') ?? ''
+  const thisYear = String(new Date().getFullYear())
+  const year = params.get('year') ?? thisYear   // 'all' shows every year
+  const setParam = (k: string, v: string, empty: string) => setParams((p) => { const n = new URLSearchParams(p); if (v === empty) n.delete(k); else n.set(k, v); return n }, { replace: true })
   const [status, setStatus] = useState('')
   const [creating, setCreating] = useState(false)
   const [dup, setDup] = useState<EventRow | null>(null)
   const q = useQuery({ queryKey: ['events'], queryFn: async () => unwrap(await supabase.from('events').select('*, event_categories(name)').order('start_date', { ascending: false })) as EventRow[] })
-  const rows = (q.data ?? []).filter((e) => (!viewProperty || e.property_id === viewProperty) && (!kind || e.kind === kind) && (!status || e.status === status))
+  const inYear = (e: EventRow) => year === 'all' || (e.start_date.slice(0, 4) <= year && e.end_date.slice(0, 4) >= year)
+  const scoped = (q.data ?? []).filter((e) => (!viewProperty || e.property_id === viewProperty) && (!kind || e.kind === kind))
+  const years = [...new Set([thisYear, ...scoped.flatMap((e) => [e.start_date.slice(0, 4), e.end_date.slice(0, 4)])])].sort().reverse()
+  const rows = scoped.filter((e) => inYear(e) && (!status || e.status === status))
   const canCreate = canAny(['events', 'create'], ['awurudu', 'create'], ['uga_battle', 'create'])
   const title = kind ? KIND_LABEL[kind] : 'Events'
 
@@ -37,14 +43,17 @@ export default function Events() {
       <PageHeader title={title} description="Every event keeps its own budget, income, expenses, sponsors, participants, activities and reports."
         actions={canCreate && <Button onClick={() => setCreating(true)}><Plus />New event</Button>} />
       <div className="mb-4 flex flex-wrap gap-2">
-        <Select className="w-auto" value={kind} onChange={(e) => setParams(e.target.value ? { kind: e.target.value } : {})} aria-label="Event type">
+        <Select className="w-auto" value={kind} onChange={(e) => setParam('kind', e.target.value, '')} aria-label="Event type">
           <option value="">All types</option><option value="awurudu">Awurudu Uthsawaya</option><option value="sports">UGA Battle</option><option value="general">Other welfare events</option>
+        </Select>
+        <Select className="w-auto" value={year} onChange={(e) => setParam('year', e.target.value, thisYear)} aria-label="Year">
+          {years.map((y) => <option key={y} value={y}>{y}{y === thisYear ? ' (this year)' : ''}</option>)}<option value="all">All years</option>
         </Select>
         <Select className="w-auto" value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Status">
           <option value="">All statuses</option>{['planning', 'upcoming', 'ongoing', 'completed', 'cancelled'].map((s) => <option key={s} value={s}>{s[0]!.toUpperCase() + s.slice(1)}</option>)}
         </Select>
       </div>
-      {q.isLoading ? <LoadingBlock /> : !rows.length ? <Card><EmptyState icon={CalendarDays} title="No events" description="Events you can access will appear here." /></Card> : (
+      {q.isLoading ? <LoadingBlock /> : !rows.length ? <Card><EmptyState icon={CalendarDays} title="No events" description={year === 'all' ? 'Events you can access will appear here.' : `No events in ${year}. Pick another year or All years.`} /></Card> : (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {rows.map((e) => (
             <Card key={e.id} className="group overflow-hidden transition-shadow hover:shadow-md">
