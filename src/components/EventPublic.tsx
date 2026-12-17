@@ -1,12 +1,12 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Download, ExternalLink, ImagePlus, Trash2, Users } from 'lucide-react'
+import { Check, Download, ExternalLink, Eye, EyeOff, ImagePlus, Trash2, Users } from 'lucide-react'
 import { toast } from 'sonner'
 import { publicUrl, supabase, unwrap, uploadFile } from '@/lib/supabase'
 import { useAction } from '@/lib/hooks'
 import { exportExcel } from '@/lib/export'
 import { Button, Card, CardHeader, DataTable, EmptyState, Input, Notice, StatCard, useConfirm, type Column } from '@/components/ui'
-import { errMsg, fmtDateTime } from '@/lib/utils'
+import { cn, errMsg, fmtDateTime } from '@/lib/utils'
 
 type Rsvp = { id: string; full_name: string; department: string | null; contact: string | null; guests: number; note: string | null; created_at: string; properties: { name: string } | null }
 
@@ -51,15 +51,22 @@ export function EventSignups({ ev, canManage }: { ev: { id: string; name: string
   )
 }
 
-type Photo = { id: string; url: string; caption: string | null; sort_order: number }
+type Photo = { id: string; url: string; caption: string | null; sort_order: number; is_public: boolean }
+type View = 'all' | 'public' | 'hidden'
 
-/** Photo gallery shown on the public event page. */
+/** Photo gallery of an event. Committee members choose which photos visitors see on the website. */
 export function EventPhotos({ ev, canManage }: { ev: { id: string; is_public: boolean }; canManage: boolean }) {
   const confirm = useConfirm()
   const [busy, setBusy] = useState<string | null>(null)
+  const [view, setView] = useState<View>('all')
+  const [selected, setSelected] = useState<Set<string>>(new Set())
   const q = useQuery({ queryKey: ['event-photos', ev.id], queryFn: async () =>
     unwrap(await supabase.from('event_photos').select('*').eq('event_id', ev.id).order('sort_order').order('created_at')) as Photo[] })
-  const remove = useAction(async (id: string) => unwrap(await supabase.from('event_photos').delete().eq('id', id).select('id')), { success: 'Photo removed', invalidate: [['event-photos', ev.id]] })
+  const done = () => { setSelected(new Set()); void q.refetch() }
+  const setPublic = useAction(async (a: { ids: string[]; value: boolean }) => unwrap(await supabase.from('event_photos').update({ is_public: a.value }).in('id', a.ids).select('id')),
+    { invalidate: [['event-photos', ev.id]], onDone: done })
+  const remove = useAction(async (ids: string[]) => unwrap(await supabase.from('event_photos').delete().in('id', ids).select('id')),
+    { success: 'Removed', invalidate: [['event-photos', ev.id]], onDone: done })
   const caption = useAction(async (a: { id: string; caption: string }) => unwrap(await supabase.from('event_photos').update({ caption: a.caption || null }).eq('id', a.id).select('id')), { invalidate: [['event-photos', ev.id]] })
   async function upload(files: FileList | null) {
     if (!files?.length) return
@@ -74,32 +81,77 @@ export function EventPhotos({ ev, canManage }: { ev: { id: string; is_public: bo
       } catch (e) { toast.error(`${f.name}: ${errMsg(e)}`) }
     }
     setBusy(null)
-    if (ok) toast.success(`${ok} photo${ok > 1 ? 's' : ''} added`)
+    if (ok) toast.success(`${ok} photo${ok > 1 ? 's' : ''} added. They are hidden until you choose to show them on the website.`)
     void q.refetch()
   }
   const photos = q.data ?? []
+  const onSite = photos.filter((p) => p.is_public).length
+  const shown = photos.filter((p) => view === 'all' || (view === 'public') === p.is_public)
+  const toggle = (id: string) => setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n })
+  const ids = [...selected]
+  const working = setPublic.isPending || remove.isPending
   return (
     <Card>
-      <CardHeader title="Photo gallery" description={ev.is_public ? 'Shown on the public event page.' : 'Make the event public to show these on the website.'}
+      <CardHeader title="Photo gallery"
+        description={!photos.length ? 'Photos you add start hidden; choose which ones visitors see.'
+          : `${onSite} of ${photos.length} shown on the website${ev.is_public ? '' : ' once the event is made public'}. Tap the badge on a photo to show or hide it.`}
         action={canManage && <label className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-full bg-ink px-4 text-sm font-semibold text-white hover:bg-brand-700">
           <ImagePlus className="size-4" />{busy ?? 'Add photos'}
           <input type="file" accept="image/jpeg,image/png,image/webp" multiple className="sr-only" disabled={!!busy} onChange={(e) => { void upload(e.target.files); e.target.value = '' }} />
         </label>} />
       {!photos.length ? <EmptyState icon={ImagePlus} title="No photos yet" description="JPG, PNG or WebP up to 5 MB each. You can pick several at once." /> : (
-        <div className="grid grid-cols-2 gap-3 p-4 sm:grid-cols-3 lg:grid-cols-4">
-          {photos.map((p) => (
-            <div key={p.id} className="space-y-1.5">
-              <div className="relative aspect-square overflow-hidden rounded-xl bg-stone-100">
-                <img src={p.url} alt={p.caption ?? ''} loading="lazy" className="h-full w-full object-cover" />
-                {canManage && <button className="absolute right-1.5 top-1.5 rounded-full bg-white/90 p-1.5 text-red-600 hover:bg-white cursor-pointer" aria-label="Remove photo"
-                  onClick={async () => { if (await confirm({ title: 'Remove this photo?', destructive: true, confirmLabel: 'Remove' })) remove.mutate(p.id) }}><Trash2 className="size-4" /></button>}
+        <>
+          <div className="flex flex-wrap items-center gap-2 border-b border-stone-100 px-4 pb-3">
+            {([['all', `All ${photos.length}`], ['public', `On website ${onSite}`], ['hidden', `Hidden ${photos.length - onSite}`]] as const).map(([k, label]) => (
+              <button key={k} onClick={() => setView(k)} className={cn('rounded-full px-3 py-1.5 text-xs font-semibold cursor-pointer', view === k ? 'bg-ink text-white' : 'bg-stone-100 text-stone-700 hover:bg-stone-200')}>{label}</button>
+            ))}
+            {canManage && (
+              <div className="ml-auto flex flex-wrap items-center gap-2">
+                {selected.size > 0 ? (
+                  <>
+                    <span className="text-xs font-semibold text-stone-600">{selected.size} selected</span>
+                    <Button size="sm" disabled={working} onClick={() => setPublic.mutate({ ids, value: true })}><Eye />Show on website</Button>
+                    <Button size="sm" variant="outline" disabled={working} onClick={() => setPublic.mutate({ ids, value: false })}><EyeOff />Hide</Button>
+                    <Button size="sm" variant="ghost" className="text-red-600" disabled={working}
+                      onClick={async () => { if (await confirm({ title: `Delete ${selected.size} photo${selected.size > 1 ? 's' : ''}?`, description: 'They are removed from the gallery for good.', destructive: true, confirmLabel: 'Delete' })) remove.mutate(ids) }}><Trash2 />Delete</Button>
+                    <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>Clear</Button>
+                  </>
+                ) : <Button size="sm" variant="outline" onClick={() => setSelected(new Set(shown.map((p) => p.id)))}>Select all {shown.length}</Button>}
               </div>
-              {canManage ? <Input defaultValue={p.caption ?? ''} placeholder="Caption (optional)" className="h-8 text-xs" maxLength={200}
-                onBlur={(e) => { if (e.target.value !== (p.caption ?? '')) caption.mutate({ id: p.id, caption: e.target.value.trim() }) }} />
-                : p.caption && <p className="text-xs text-stone-600">{p.caption}</p>}
-            </div>
-          ))}
-        </div>
+            )}
+          </div>
+          <div className="grid grid-cols-2 gap-3 p-4 sm:grid-cols-3 lg:grid-cols-4">
+            {shown.map((p) => {
+              const sel = selected.has(p.id)
+              return (
+                <div key={p.id} className="space-y-1.5">
+                  <div className={cn('relative aspect-square overflow-hidden rounded-xl bg-stone-100 ring-offset-2', sel && 'ring-2 ring-brand-700')}>
+                    <img src={p.url} alt={p.caption ?? ''} loading="lazy" onClick={() => canManage && toggle(p.id)}
+                      className={cn('h-full w-full object-cover transition', canManage && 'cursor-pointer', !p.is_public && 'opacity-45 grayscale')} />
+                    {canManage && (
+                      <button onClick={() => toggle(p.id)} aria-label={sel ? 'Unselect photo' : 'Select photo'}
+                        className={cn('absolute left-1.5 top-1.5 flex size-6 items-center justify-center rounded-md border-2 cursor-pointer', sel ? 'border-brand-700 bg-brand-700 text-white' : 'border-white bg-black/20 text-transparent hover:bg-black/40')}>
+                        <Check className="size-4" />
+                      </button>
+                    )}
+                    <button disabled={!canManage || working} onClick={() => setPublic.mutate({ ids: [p.id], value: !p.is_public })}
+                      title={canManage ? (p.is_public ? 'Shown on the website: tap to hide' : 'Hidden: tap to show on the website') : undefined}
+                      className={cn('absolute bottom-1.5 left-1.5 inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-semibold shadow-sm',
+                        canManage && 'cursor-pointer', p.is_public ? 'bg-brand-700 text-white' : 'bg-white/95 text-stone-700')}>
+                      {p.is_public ? <><Eye className="size-3.5" />On website</> : <><EyeOff className="size-3.5" />Hidden</>}
+                    </button>
+                    {canManage && <button className="absolute right-1.5 top-1.5 rounded-full bg-white/90 p-1.5 text-red-600 hover:bg-white cursor-pointer" aria-label="Remove photo"
+                      onClick={async () => { if (await confirm({ title: 'Remove this photo?', destructive: true, confirmLabel: 'Remove' })) remove.mutate([p.id]) }}><Trash2 className="size-4" /></button>}
+                  </div>
+                  {canManage ? <Input defaultValue={p.caption ?? ''} placeholder="Caption (optional)" className="h-8 text-xs" maxLength={200}
+                    onBlur={(e) => { if (e.target.value !== (p.caption ?? '')) caption.mutate({ id: p.id, caption: e.target.value.trim() }) }} />
+                    : p.caption && <p className="text-xs text-stone-600">{p.caption}</p>}
+                </div>
+              )
+            })}
+            {!shown.length && <p className="col-span-full py-10 text-center text-sm text-stone-500">No photos here.</p>}
+          </div>
+        </>
       )}
     </Card>
   )

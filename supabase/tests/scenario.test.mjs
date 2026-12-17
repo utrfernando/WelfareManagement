@@ -465,9 +465,14 @@ await step('visitors sign up for an open public event, once per name', async () 
 })
 await step('event managers add gallery photos that visitors can see', async () => {
   await rejects(as(R, `insert into event_photos (event_id, url) values ($1, 'https://x/y.jpg')`, [awurudu]))
-  await as(T, `insert into event_photos (event_id, url, caption) values ($1, 'https://x/y.jpg', 'Tug of war')`, [awurudu])
-  assert.equal(await one(null, `select caption from public_event_photos where event_id = $1`, [awurudu]), 'Tug of war')
+  const shown = await one(T, `insert into event_photos (event_id, url, caption) values ($1, 'https://x/y.jpg', 'Tug of war') returning id`, [awurudu])
+  await as(T, `insert into event_photos (event_id, url, caption) values ($1, 'https://x/private.jpg', 'Not for the website')`, [awurudu])
+  // new photos start hidden; the committee chooses which ones visitors see
+  assert.equal(Number(await one(null, `select count(*) from public_event_photos where event_id = $1`, [awurudu])), 0)
+  await as(T, `update event_photos set is_public = true where id = $1`, [shown])
+  assert.deepEqual((await as(null, `select caption from public_event_photos where event_id = $1`, [awurudu])).map((r) => r.caption), ['Tug of war'])
   assert.equal(await one(null, `select photo_count from public_events where id = $1`, [awurudu]), 1)
+  assert.equal(Number(await one(T, `select count(*) from event_photos where event_id = $1`, [awurudu])), 2) // managers still see both
 })
 await step('the public committee page lists serving committees by property', async () => {
   const rows = await as(null, `select property, position, full_name from public_committee`)
