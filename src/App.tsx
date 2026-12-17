@@ -7,7 +7,17 @@ import AdminLayout from '@/layouts/AdminLayout'
 import PublicLayout from '@/layouts/PublicLayout'
 import type { Action, Module } from '@/lib/permissions'
 
-const L = (f: () => Promise<{ default: React.ComponentType }>) => lazy(f)
+/** After a new version goes live, an open tab may ask for page files that no longer exist.
+ *  Then reload once to pick up the new version instead of showing a blank page. */
+function reloadForNewVersion(err: unknown): never {
+  const key = 'arena.reloadedFor'
+  if (sessionStorage.getItem(key) !== location.pathname) {
+    sessionStorage.setItem(key, location.pathname)
+    location.reload()
+  }
+  throw err
+}
+const L = (f: () => Promise<{ default: React.ComponentType }>) => lazy(() => f().then((m) => { sessionStorage.removeItem('arena.reloadedFor'); return m }, reloadForNewVersion))
 // Public site & store
 const Home = L(() => import('@/pages/public/Home'))
 const PublicEvents = L(() => import('@/pages/public/Events'))

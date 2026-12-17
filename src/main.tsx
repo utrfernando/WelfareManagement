@@ -30,6 +30,14 @@ function NotConfigured() {
   )
 }
 
+// a shared code file of an older version is gone after a deploy: reload once to get the new version
+window.addEventListener('vite:preloadError', (e) => {
+  if (sessionStorage.getItem('arena.reloadedFor') === location.pathname) return
+  e.preventDefault()
+  sessionStorage.setItem('arena.reloadedFor', location.pathname)
+  location.reload()
+})
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     {isConfigured ? (
