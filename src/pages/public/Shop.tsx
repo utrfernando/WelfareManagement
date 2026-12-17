@@ -27,7 +27,7 @@ export default function Shop() {
       {customer?.member_verified_at && <div className="mt-4"><Notice>You are a verified member: member prices are shown where available.</Notice></div>}
       <div className="mt-10 flex flex-wrap gap-2">
         {[{ slug: '', name: 'All' }, ...(cats.data ?? [])].map((c) => (
-          <button key={c.slug} onClick={() => setParams(c.slug ? { category: c.slug } : {})}
+          <button key={c.slug} onClick={() => setParams((p) => { if (c.slug) p.set('category', c.slug); else p.delete('category'); return p })}
             className={cn('h-10 rounded-full px-4 text-sm font-semibold transition-colors cursor-pointer', cat === c.slug ? 'bg-ink text-white' : 'bg-white text-ink hover:bg-ink/10')}>{c.name}</button>
         ))}
       </div>

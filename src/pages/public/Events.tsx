@@ -1,5 +1,5 @@
 import { useSearchParams } from 'react-router-dom'
-import { EventCard, Section, usePublicEvents } from './shared'
+import { EventCard, Section, usePublicEvents, usePublicProperties } from './shared'
 import { LoadingBlock } from '@/components/ui'
 import { cn } from '@/lib/utils'
 
@@ -9,9 +9,11 @@ export default function PublicEvents() {
   const prop = (params.get('property') ?? '').toUpperCase()
   const setProp = (code: string) => setParams(code ? { property: code } : {}, { replace: true })
   const today = new Date().toISOString().slice(0, 10)
-  // properties that have public events; group-wide events show under every property
-  const props = [...new Map((q.data ?? []).filter((e) => e.property && e.property_kind !== 'group').map((e) => [e.property_code!, e.property!])).entries()]
-    .sort((a, b) => a[1].localeCompare(b[1]))
+  // every public property (so the one you came from is always selectable); group-wide events show under every property
+  const all = usePublicProperties()
+  const props: [string, string][] = all.data?.length ? all.data.filter((p) => p.kind !== 'group').map((p) => [p.code, p.name])
+    : [...new Map((q.data ?? []).filter((e) => e.property && e.property_kind !== 'group').map((e) => [e.property_code!, e.property!])).entries()]
+      .sort((a, b) => a[1].localeCompare(b[1]))
   const events = (q.data ?? []).filter((e) => !prop || e.property_code === prop || e.property_kind === 'group')
   const upcoming = events.filter((e) => e.end_date >= today).sort((a, b) => a.start_date.localeCompare(b.start_date))
   const past = events.filter((e) => e.end_date < today)
