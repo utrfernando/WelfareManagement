@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowUpRight, Camera, MapPin, Package, Users } from 'lucide-react'
+import { ArrowUpRight, Camera, MapPin, Megaphone, Package, Pin, Users } from 'lucide-react'
 import { supabase, unwrap } from '@/lib/supabase'
 import { useAuth } from '@/lib/auth'
 import { fmtDate, fmtTimeRange, money } from '@/lib/utils'
@@ -20,6 +20,10 @@ export function usePublicEvent(slug?: string) {
 export type PublicProperty = { code: string; name: string; kind: string; sort_order: number }
 export function usePublicProperties() {
   return useQuery({ queryKey: ['public-properties'], staleTime: 10 * 60_000, queryFn: async () => unwrap(await supabase.from('public_properties').select('*').order('sort_order')) as PublicProperty[] })
+}
+export function usePublicNotices() {
+  return useQuery({ queryKey: ['public-notices'], queryFn: async () =>
+    unwrap(await supabase.from('public_notices').select('*').order('pinned', { ascending: false }).order('publish_from', { ascending: false }).limit(30)) as Notice[] })
 }
 export function useStoreProducts() {
   return useQuery({ queryKey: ['store-products'], queryFn: async () => unwrap(await supabase.from('store_products').select('*').order('name')) as StoreProduct[] })
@@ -106,4 +110,28 @@ export function Section({ title, kicker, children, action }: { title: string; ki
 /** Pill link used for "see all" actions. */
 export function PillLink({ to, children }: { to: string; children: React.ReactNode }) {
   return <Link to={to} className="inline-flex h-10 items-center gap-1.5 rounded-full border-[1.5px] border-ink/15 bg-white px-5 text-sm font-semibold text-ink transition-colors hover:border-ink hover:bg-ink hover:text-white">{children}<ArrowUpRight className="size-4" /></Link>
+}
+
+export type Notice = { id: string; title: string; body: string | null; link_url: string | null; link_label: string | null; pinned: boolean; publish_from: string; property: string | null; property_code?: string | null }
+
+export function NoticeBoard({ notices }: { notices: Notice[] }) {
+  return (
+    <section className="mx-auto max-w-7xl px-4 pt-14 sm:px-8">
+      <p className="mb-4 flex items-center gap-2 text-sm font-semibold text-brand-700"><Megaphone className="size-4" />Notice board</p>
+      <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+        {notices.map((n) => (
+          <div key={n.id} className={`flex flex-col rounded-[22px] p-6 ${n.pinned ? 'bg-gold-300' : 'bg-white'}`}>
+            <div className="flex items-center justify-between gap-2 text-xs font-semibold text-stone-600">
+              <span>{n.property ?? 'All properties'} · {fmtDate(n.publish_from)}</span>{n.pinned && <Pin className="size-3.5" />}
+            </div>
+            <p className="mt-2 font-display text-xl leading-tight font-extrabold text-ink">{n.title}</p>
+            {n.body && <p className="mt-2 text-[15px] leading-relaxed whitespace-pre-line text-stone-700">{n.body}</p>}
+            {n.link_url && (n.link_url.startsWith('/')
+              ? <Link to={n.link_url} className="mt-auto inline-flex items-center gap-1 pt-4 text-sm font-semibold text-brand-800 hover:underline">{n.link_label || 'Read more'}<ArrowUpRight className="size-4" /></Link>
+              : <a href={n.link_url} target="_blank" rel="noopener noreferrer" className="mt-auto inline-flex items-center gap-1 pt-4 text-sm font-semibold text-brand-800 hover:underline">{n.link_label || 'Read more'}<ArrowUpRight className="size-4" /></a>)}
+          </div>
+        ))}
+      </div>
+    </section>
+  )
 }

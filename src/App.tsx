@@ -13,6 +13,7 @@ const Home = L(() => import('@/pages/public/Home'))
 const PublicEvents = L(() => import('@/pages/public/Events'))
 const EventPage = L(() => import('@/pages/public/EventPage'))
 const CommitteePage = L(() => import('@/pages/public/Committee'))
+const PropertyPage = L(() => import('@/pages/public/PropertyPage'))
 const Shop = L(() => import('@/pages/public/Shop'))
 const ProductPage = L(() => import('@/pages/public/Product'))
 const Cart = L(() => import('@/pages/public/Cart'))
@@ -80,6 +81,9 @@ export default function App() {
           <Route path="events" element={<PublicEvents />} />
           <Route path="events/:slug" element={<EventPage />} />
           <Route path="committee" element={<CommitteePage />} />
+          <Route path="properties/:key" element={<PropertyPage />} />
+          {/* short links such as /riva or /ulagalla; unknown words show the property list */}
+          <Route path=":key" element={<PropertyPage />} />
           <Route path="shop" element={<Shop />} />
           <Route path="shop/:slug" element={<ProductPage />} />
           <Route path="cart" element={<Cart />} />

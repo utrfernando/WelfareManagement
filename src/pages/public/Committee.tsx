@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
+import { propertySlug } from '@/lib/propertySlug'
 import { useQuery } from '@tanstack/react-query'
 import { supabase, unwrap } from '@/lib/supabase'
 import { Avatar, LoadingBlock } from '@/components/ui'
@@ -30,7 +32,7 @@ export default function Committee() {
             const people = rows.filter((r) => r.property_code === code).sort((a, b) => a.position_order - b.position_order || a.full_name.localeCompare(b.full_name))
             return (
               <div key={code}>
-                <p className="font-display text-3xl font-extrabold text-ink">{name}</p>
+                <Link to={`/properties/${propertySlug(name)}`} className="font-display text-3xl font-extrabold text-ink hover:text-brand-700">{name}</Link>
                 <p className="text-sm text-stone-500">{people[0]?.term}</p>
                 <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
                   {people.map((p) => (

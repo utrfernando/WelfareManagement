@@ -1,11 +1,10 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
-import { ArrowUpRight, Building2, HeartHandshake, MapPin, Megaphone, Pin, Shirt, Swords, Trophy } from 'lucide-react'
-import { supabase, unwrap } from '@/lib/supabase'
+import { ArrowUpRight, Building2, HeartHandshake, MapPin, Shirt, Swords, Trophy } from 'lucide-react'
 import { useOrgName, useSettings } from '@/lib/hooks'
 import { Button } from '@/components/ui'
-import { EventCard, PillLink, ProductCard, Section, usePublicEvents, usePublicProperties, useStoreProducts, type PublicEvent } from './shared'
+import { EventCard, NoticeBoard, PillLink, ProductCard, Section, usePublicEvents, usePublicNotices, usePublicProperties, useStoreProducts, type PublicEvent } from './shared'
+import { propertySlug } from '@/lib/propertySlug'
 import { fmtDate, fmtTimeRange } from '@/lib/utils'
 
 export default function Home() {
@@ -18,8 +17,7 @@ export default function Home() {
   const featured = upcoming.filter((e) => e.is_featured)
   const next = (featured.length ? featured : upcoming)[0]
   const properties = usePublicProperties()
-  const notices = useQuery({ queryKey: ['public-notices'], queryFn: async () =>
-    unwrap(await supabase.from('public_notices').select('*').order('pinned', { ascending: false }).order('publish_from', { ascending: false }).limit(6)) as Notice[] })
+  const notices = usePublicNotices()
   const upcomingByProp = (code: string) => upcoming.filter((e) => e.property_code === code).length
   return (
     <>
@@ -57,7 +55,7 @@ export default function Home() {
         </div>
       </section>
 
-      {!!notices.data?.length && <NoticeBoard notices={notices.data} />}
+      {!!notices.data?.length && <NoticeBoard notices={notices.data.slice(0, 6)} />}
 
       {/* What we do */}
       <Section title="What we do" kicker="The association">
@@ -92,7 +90,7 @@ export default function Home() {
             {properties.data!.map((p) => {
               const n = upcomingByProp(p.code)
               return (
-                <Link key={p.code} to={`/events?property=${p.code}`} className="group flex min-h-[130px] flex-col justify-between rounded-[22px] bg-white p-5 transition-colors hover:bg-ink hover:text-white">
+                <Link key={p.code} to={`/properties/${propertySlug(p.name)}`} className="group flex min-h-[130px] flex-col justify-between rounded-[22px] bg-white p-5 transition-colors hover:bg-ink hover:text-white">
                   <Building2 className="size-6 text-brand-700 group-hover:text-gold-400" strokeWidth={1.75} />
                   <div><p className="font-display text-lg leading-tight font-extrabold">{p.name}</p>
                     <p className="mt-1 text-xs font-semibold opacity-60">{n ? `${n} upcoming event${n > 1 ? 's' : ''}` : 'See events'}</p></div>
@@ -120,30 +118,6 @@ export default function Home() {
         </div>
       </section>
     </>
-  )
-}
-
-type Notice = { id: string; title: string; body: string | null; link_url: string | null; link_label: string | null; pinned: boolean; publish_from: string; property: string | null }
-
-function NoticeBoard({ notices }: { notices: Notice[] }) {
-  return (
-    <section className="mx-auto max-w-7xl px-4 pt-14 sm:px-8">
-      <p className="mb-4 flex items-center gap-2 text-sm font-semibold text-brand-700"><Megaphone className="size-4" />Notice board</p>
-      <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
-        {notices.map((n) => (
-          <div key={n.id} className={`flex flex-col rounded-[22px] p-6 ${n.pinned ? 'bg-gold-300' : 'bg-white'}`}>
-            <div className="flex items-center justify-between gap-2 text-xs font-semibold text-stone-600">
-              <span>{n.property ?? 'All properties'} · {fmtDate(n.publish_from)}</span>{n.pinned && <Pin className="size-3.5" />}
-            </div>
-            <p className="mt-2 font-display text-xl leading-tight font-extrabold text-ink">{n.title}</p>
-            {n.body && <p className="mt-2 text-[15px] leading-relaxed whitespace-pre-line text-stone-700">{n.body}</p>}
-            {n.link_url && (n.link_url.startsWith('/')
-              ? <Link to={n.link_url} className="mt-auto inline-flex items-center gap-1 pt-4 text-sm font-semibold text-brand-800 hover:underline">{n.link_label || 'Read more'}<ArrowUpRight className="size-4" /></Link>
-              : <a href={n.link_url} target="_blank" rel="noopener noreferrer" className="mt-auto inline-flex items-center gap-1 pt-4 text-sm font-semibold text-brand-800 hover:underline">{n.link_label || 'Read more'}<ArrowUpRight className="size-4" /></a>)}
-          </div>
-        ))}
-      </div>
-    </section>
   )
 }
 

@@ -5,6 +5,7 @@ import { ArrowLeft, CalendarPlus, Camera, CheckCircle2, ChevronLeft, ChevronRigh
 import { toast } from 'sonner'
 import { rpc, supabase, unwrap } from '@/lib/supabase'
 import { Button, Field, Input, LoadingBlock, Select, Textarea } from '@/components/ui'
+import { propertySlug } from '@/lib/propertySlug'
 import { downloadIcs, googleCalendarUrl, whatsappShareUrl } from '@/lib/calendar'
 import { errMsg, fmtDate, fmtTimeRange } from '@/lib/utils'
 import { usePublicEvent, usePublicProperties, type PublicEvent } from './shared'
@@ -37,7 +38,7 @@ export default function EventPage() {
             {e.banner_url && <img src={e.banner_url} alt="" className="absolute inset-0 h-full w-full object-cover" />}
             <div className="absolute inset-0 bg-gradient-to-t from-ink/85 via-ink/30 to-transparent" />
             <div className="relative flex h-full min-h-[320px] flex-col justify-end p-8 sm:p-10">
-              <p className="text-sm font-semibold text-gold-400">{e.category}{e.property && ` · ${e.property}`}</p>
+              <p className="text-sm font-semibold text-gold-400">{e.category}{e.property && <> · <Link to={`/properties/${propertySlug(e.property)}`} className="underline-offset-2 hover:underline">{e.property}</Link></>}</p>
               <h1 className="mt-2 font-display text-[40px] leading-[0.95] font-extrabold sm:text-[60px]">{e.name}</h1>
             </div>
           </div>

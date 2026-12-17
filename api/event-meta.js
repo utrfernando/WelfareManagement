@@ -13,19 +13,47 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 const day = (d) => { const [y, m, dd] = d.split('-').map(Number); return `${dd} ${MONTHS[m - 1]} ${y}` }
 const time = (t) => { if (!t) return ''; const [h, m] = t.split(':').map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}` }
 
+// keep in step with src/lib/propertySlug.ts
+const propertySlug = (name) => name.toLowerCase().replace(/^(uga|the)\s+/, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+
+const lookup = async (path) => {
+  let res
+  for (const key of KEYS) { // the key the site is built with first, then the known public key
+    res = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, { headers: { apikey: key } })
+    if (res.ok) break
+  }
+  return res
+}
+
+function withTags(page, { title, desc, image, url, type }) {
+  const tags = [['og:title', title], ['og:description', desc], ['og:image', image], ['og:url', url], ['og:type', type]]
+  return page
+    .replace(/<meta property="og:(title|description|image|type)"[^>]*>\s*/g, '')
+    .replace(/<title>[^<]*<\/title>/, `<title>${esc(title)} · UGA Arena</title>`)
+    .replace(/<meta name="description"[^>]*>/, `<meta name="description" content="${esc(desc)}" />`)
+    .replace('</head>', `${tags.map(([p, c]) => `    <meta property="${p}" content="${esc(c)}" />`).join('\n')}\n  </head>`)
+}
+
 export default async function handler(req) {
   const url = new URL(req.url)
   const slug = url.searchParams.get('slug') || ''
+  const propKey = (url.searchParams.get('property') || '').toLowerCase()
   const page = await fetch(new URL('/index.html', url.origin)).then((r) => r.text())
   let reason = 'start'
   const html = (body, cache) => new Response(body, { headers: { 'x-arena-meta': reason, 'content-type': 'text/html; charset=utf-8', 'cache-control': cache, 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'strict-origin-when-cross-origin' } })
   try {
-    if (!/^[a-z0-9-]{1,120}$/.test(slug)) { reason = 'bad-slug'; return html(page, 'no-cache') }
-    let res
-    for (const key of KEYS) { // the key the site is built with first, then the known public key
-      res = await fetch(`${SUPABASE_URL}/rest/v1/public_events?slug=eq.${slug}&select=name,description,banner_url,start_date,end_date,start_time,end_time,venue,property`, { headers: { apikey: key } })
-      if (res.ok) break
+    if (propKey) {
+      if (!/^[a-z0-9-]{1,60}$/.test(propKey)) { reason = 'bad-property'; return html(page, 'no-cache') }
+      const pr = await lookup('public_properties?select=code,name')
+      reason = `property-${pr.status}`
+      const p = pr.ok ? (await pr.json()).find((x) => propertySlug(x.name) === propKey || x.code.toLowerCase() === propKey) : null
+      if (!p) return html(page, 'no-cache')
+      reason = 'ok'
+      return html(withTags(page, { title: `${p.name} staff welfare`, desc: `Events, committee and notices for everyone at ${p.name}.`,
+        image: `${url.origin}/og.png`, url: `${url.origin}/properties/${propertySlug(p.name)}`, type: 'website' }), 'public, max-age=0, s-maxage=300')
     }
+    if (!/^[a-z0-9-]{1,120}$/.test(slug)) { reason = 'bad-slug'; return html(page, 'no-cache') }
+    const res = await lookup(`public_events?slug=eq.${slug}&select=name,description,banner_url,start_date,end_date,start_time,end_time,venue,property`)
     reason = `lookup-${res.status}-${SUPABASE_URL === envUrl ? 'env' : 'default'}-url`
     const e = res.ok ? (await res.json())[0] : null
     if (!e) return html(page, 'no-cache')

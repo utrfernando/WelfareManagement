@@ -4,6 +4,7 @@ import { Building2, Globe2, Landmark, Pencil, Plus } from 'lucide-react'
 import { supabase, rpc, unwrap } from '@/lib/supabase'
 import { useAuth } from '@/lib/auth'
 import { useAction } from '@/lib/hooks'
+import { propertySlug } from '@/lib/propertySlug'
 import { Badge, Button, Card, Checkbox, Dialog, Field, Input, LoadingBlock, Notice, PageHeader } from '@/components/ui'
 
 type Prop = { id: string; code: string; name: string; kind: 'group' | 'head_office' | 'property'; is_active: boolean; sort_order: number }
@@ -49,6 +50,7 @@ export default function Properties() {
                   <Button size="sm" variant="ghost" onClick={() => setEdit(p)} aria-label={`Edit ${p.name}`}><Pencil /></Button>
                 </div>
                 <p className="mt-4 text-[13px] text-stone-500">{c?.users ?? 0} users · {c?.members ?? 0} members · {c?.events ?? 0} events</p>
+                {p.is_active && <a href={`/${propertySlug(p.name)}`} target="_blank" rel="noopener" className="mt-1 inline-block font-mono text-[13px] font-semibold text-brand-800 hover:underline">{window.location.host}/{propertySlug(p.name)}</a>}
               </Card>
             )
           })}
