@@ -431,6 +431,24 @@ await step('only the Super Admin grants access to all properties', async () => {
   const acc = await one(SA, `select my_access()`); assert.equal(acc.properties.length, 9, JSON.stringify(acc.properties.map(p=>p.code)))
 })
 
+// --- several Super Admins ----------------------------------------------------------------
+await step('a Super Admin can add and remove other Super Admins, never leaving none', async () => {
+  // T is the Super Admin; SA is an administrator after the transfer above
+  await rejects(as(SA, `select grant_super_admin($1)`, [SA]))
+  await rejects(as(T, `select grant_super_admin($1)`, [X]), /active administrator/)
+  await as(T, `select grant_super_admin($1)`, [SA])
+  assert.equal(await one(SA, `select is_super_admin()`), true)
+  assert.equal(await one(T, `select is_super_admin()`), true)
+  await rejects(as(SA, `select admin_update_user($1,'Finance Reviewer','fin',null,$2,null,'inactive')`, [T, await roleId('super_admin')]), /deactivated/)
+  await rejects(db.query(`update users set system_role_id = $2 where id = $1`, [X, await roleId('super_admin')]), /Super Admin/)
+  await as(SA, `select revoke_super_admin($1)`, [T])
+  assert.equal(await one(T, `select is_super_admin()`), false)
+  await rejects(as(SA, `select revoke_super_admin($1)`, [SA]), /at least one/)
+  await as(SA, `select grant_super_admin($1)`, [T]) // restore for the steps below
+  await as(T, `select revoke_super_admin($1)`, [SA])
+  assert.equal(await one(SA, `select is_super_admin()`), false)
+})
+
 // --- public website ----------------------------------------------------------------
 await step('visitors sign up for an open public event, once per name', async () => {
   await db.query(`update events set is_public = true, rsvp_open = false, end_date = greatest(end_date, current_date) where id = $1`, [awurudu])

@@ -85,28 +85,49 @@ function SuperAdminTransfer() {
   const { isSuperAdmin, staff, refresh } = useAuth()
   const transfers = useQuery({ queryKey: ['sa-transfers'], queryFn: async () => unwrap(await supabase.from('super_admin_transfers').select('*, from:users!super_admin_transfers_from_user_fkey(full_name), to:users!super_admin_transfers_to_user_fkey(full_name)').order('created_at', { ascending: false }).limit(5)) as unknown as
     { id: string; status: string; from_user: string; to_user: string; created_at: string; expires_at: string; from: { full_name: string }; to: { full_name: string } }[] })
-  const admins = useQuery({ enabled: isSuperAdmin, queryKey: ['admins'], queryFn: async () => (unwrap(await supabase.from('users').select('id, full_name, status, system_roles(level, key)').eq('status', 'active')) as unknown as
-    { id: string; full_name: string; system_roles: { level: number; key: string } }[]).filter((u) => u.system_roles.level === 2) })
-  const [mode, setMode] = useState<{ kind: 'initiate' | 'accept'; id?: string } | null>(null)
+  const staffList = useQuery({ enabled: isSuperAdmin, queryKey: ['admins'], queryFn: async () => unwrap(await supabase.from('users').select('id, full_name, email, status, system_roles(level, key)').eq('status', 'active')) as unknown as
+    { id: string; full_name: string; email: string; system_roles: { level: number; key: string } }[] })
+  const admins = { data: staffList.data?.filter((u) => u.system_roles.level === 2) }
+  const supers = staffList.data?.filter((u) => u.system_roles.key === 'super_admin') ?? []
+  const [mode, setMode] = useState<{ kind: 'initiate' | 'accept' | 'add' | 'remove'; id?: string; name?: string } | null>(null)
   const incoming = transfers.data?.find((t) => t.status === 'pending' && t.to_user === staff?.id && new Date(t.expires_at) > new Date())
   const pendingOut = transfers.data?.find((t) => t.status === 'pending' && t.from_user === staff?.id)
   if (!isSuperAdmin && !incoming) return null
   return (
+    <div className="space-y-6">
+    {isSuperAdmin && (
+      <Card className="border-gold-300">
+        <CardHeader title={<span className="flex items-center gap-2"><ShieldAlert className="size-5 text-gold-500" />Super Admins</span>}
+          description="Super Admins have full control of every property. Add or remove one with your password. There is always at least one."
+          action={<Button size="sm" variant="outline" disabled={!admins.data?.length} onClick={() => setMode({ kind: 'add' })}>Add a Super Admin…</Button>} />
+        <CardBody>
+          <ul className="divide-y divide-stone-100">
+            {supers.map((u) => (
+              <li key={u.id} className="flex items-center justify-between gap-3 py-2.5">
+                <div><p className="font-medium">{u.full_name}{u.id === staff?.id && <span className="ml-1.5 text-xs text-stone-500">(you)</span>}</p><p className="text-xs text-stone-500">{u.email}</p></div>
+                {supers.length > 1 && <Button size="sm" variant="ghost" className="text-red-600" onClick={() => setMode({ kind: 'remove', id: u.id, name: u.full_name })}>{u.id === staff?.id ? 'Step down' : 'Remove'}</Button>}
+              </li>
+            ))}
+          </ul>
+        </CardBody>
+      </Card>
+    )}
     <Card className="border-gold-300">
       <CardHeader title={<span className="flex items-center gap-2"><ShieldAlert className="size-5 text-gold-500" />Super Admin transfer</span>}
-        description="Two-step: the current Super Admin nominates an active administrator, who must accept within 48 hours. Both re-enter their password." />
+        description="Hand your Super Admin role to an administrator and become a Welfare Admin yourself. They must accept within 48 hours; both re-enter their password." />
       <CardBody className="space-y-3">
         {incoming && <Notice tone="warn"><b>{incoming.from.full_name}</b> has nominated you as Super Admin. <Button size="sm" className="ml-2" onClick={() => setMode({ kind: 'accept', id: incoming.id })}>Review & accept</Button></Notice>}
         {pendingOut && <p className="text-sm">Pending: waiting for <b>{pendingOut.to.full_name}</b> to accept (expires {fmtDateTime(pendingOut.expires_at)}). <Button size="sm" variant="link" onClick={async () => { try { await rpc('cancel_sa_transfer', { p_id: pendingOut.id }); await transfers.refetch() } catch (e) { toast.error(errMsg(e)) } }}>Cancel</Button></p>}
         {isSuperAdmin && !pendingOut && <Button variant="outline" onClick={() => setMode({ kind: 'initiate' })}>Nominate a new Super Admin…</Button>}
         {!!transfers.data?.length && <ul className="text-xs text-stone-500">{transfers.data.map((t) => <li key={t.id}>{fmtDateTime(t.created_at)}: {t.from.full_name} → {t.to.full_name} <StatusBadge status={t.status} /></li>)}</ul>}
       </CardBody>
-      {mode && <TransferDialog mode={mode} admins={admins.data ?? []} onClose={() => setMode(null)} onDone={async () => { setMode(null); await transfers.refetch(); await refresh() }} />}
     </Card>
+      {mode && <TransferDialog mode={mode} admins={admins.data ?? []} onClose={() => setMode(null)} onDone={async () => { setMode(null); await transfers.refetch(); await staffList.refetch(); await refresh() }} />}
+    </div>
   )
 }
 
-function TransferDialog({ mode, admins, onClose, onDone }: { mode: { kind: 'initiate' | 'accept'; id?: string }; admins: { id: string; full_name: string }[]; onClose: () => void; onDone: () => void }) {
+function TransferDialog({ mode, admins, onClose, onDone }: { mode: { kind: 'initiate' | 'accept' | 'add' | 'remove'; id?: string; name?: string }; admins: { id: string; full_name: string }[]; onClose: () => void; onDone: () => void }) {
   const { staff } = useAuth()
   const [busy, setBusy] = useState(false)
   async function submit(e: React.FormEvent<HTMLFormElement>) {
@@ -118,17 +139,22 @@ function TransferDialog({ mode, admins, onClose, onDone }: { mode: { kind: 'init
       const { error } = await supabase.auth.signInWithPassword({ email: staff!.email, password: String(f.get('password')) })
       if (error) throw new Error('Password is incorrect')
       if (mode.kind === 'initiate') await rpc('initiate_sa_transfer', { p_to: f.get('to') })
+      else if (mode.kind === 'add') await rpc('grant_super_admin', { p_user: f.get('to') })
+      else if (mode.kind === 'remove') await rpc('revoke_super_admin', { p_user: mode.id })
       else await rpc('accept_sa_transfer', { p_id: mode.id })
-      toast.success(mode.kind === 'initiate' ? 'Nomination sent' : 'You are now the Super Admin')
+      toast.success({ initiate: 'Nomination sent', add: 'Super Admin added', remove: 'Super Admin removed', accept: 'You are now the Super Admin' }[mode.kind])
       onDone()
     } catch (err) { toast.error(errMsg(err)) } finally { setBusy(false) }
   }
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()} title={mode.kind === 'initiate' ? 'Nominate new Super Admin' : 'Accept Super Admin role'}
-      description={mode.kind === 'initiate' ? 'After acceptance you become a Welfare Admin. This cannot be undone without a new transfer.' : 'The current Super Admin becomes a Welfare Admin.'}
+    <Dialog open onOpenChange={(o) => !o && onClose()}
+      title={{ initiate: 'Nominate new Super Admin', add: 'Add a Super Admin', remove: staff?.id === mode.id ? 'Step down as Super Admin' : `Remove ${mode.name} as Super Admin`, accept: 'Accept Super Admin role' }[mode.kind]}
+      description={{ initiate: 'After acceptance you become a Welfare Admin. This cannot be undone without a new transfer.',
+        add: 'They get full control of every property, including managing administrators and other Super Admins. You both stay Super Admin.',
+        remove: 'They become a Welfare Admin and keep their account and history.', accept: 'The current Super Admin becomes a Welfare Admin.' }[mode.kind]}
       footer={<><Button variant="outline" onClick={onClose}>Cancel</Button><Button variant="destructive" form="sat-form" loading={busy}>Confirm</Button></>}>
       <form id="sat-form" className="space-y-3" onSubmit={submit}>
-        {mode.kind === 'initiate' && <Field label="Administrator" required><Select name="to" required>{admins.map((a) => <option key={a.id} value={a.id}>{a.full_name}</option>)}</Select></Field>}
+        {(mode.kind === 'initiate' || mode.kind === 'add') && <Field label="Administrator" required><Select name="to" required>{admins.map((a) => <option key={a.id} value={a.id}>{a.full_name}</option>)}</Select></Field>}
         <Field label="Your password" required><Input name="password" type="password" required autoComplete="current-password" /></Field>
       </form>
     </Dialog>

@@ -171,18 +171,22 @@ export function UserDialog({ user, roles, onClose, onCreated }: { user: UserRow 
         <Field label="Contact number"><Input name="contact" defaultValue={user?.contact_number ?? ''} /></Field>
         <PropertyField value={propertyId} onChange={setPropertyId} hint="They see and work on this property's welfare" />
         {isSuperAdmin && <div className="flex items-end pb-2"><Checkbox label="Can see all properties (each one and combined totals)" checked={allProps} onChange={(e) => setAllProps(e.target.checked)} /></div>}
+        {user?.system_roles?.key === 'super_admin' ? (
+          <Field label="System role" hint="Add or remove Super Admins in Settings"><Input value={user.system_roles.name} disabled /><input type="hidden" name="role" value={user.system_role_id} /></Field>
+        ) : (
         <Field label="System role" required hint={isSuperAdmin ? undefined : 'Only the Super Admin can create administrators'}>
           <Select name="role" defaultValue={user?.system_role_id ?? assignable.find((r) => r.key === 'staff')?.id} required>
             {assignable.map((r) => <option key={r.id} value={r.id}>{r.name}{r.level === 2 ? ' (admin)' : ''}</option>)}
           </Select>
-        </Field>
+        </Field>)}
         <Field label="Linked welfare member" hint="Position permissions flow from this member's committee appointment">
           <Select name="member" defaultValue={user?.welfare_member_id ?? ''}>
             <option value="">Not linked</option>
             {(members.data ?? []).map((m) => <option key={m.id} value={m.id}>{m.full_name} · {m.member_no}</option>)}
           </Select>
         </Field>
-        {user && <Field label="Account status"><Select name="status" defaultValue={user.status === 'pending' ? 'active' : user.status}>
+        {user && user.system_roles?.key === 'super_admin' && <input type="hidden" name="status" value="active" />}
+        {user && user.system_roles?.key !== 'super_admin' && <Field label="Account status"><Select name="status" defaultValue={user.status === 'pending' ? 'active' : user.status}>
           <option value="active">Active</option><option value="pending">Pending</option><option value="inactive">Inactive</option></Select></Field>}
         <div className="sm:col-span-2"><Notice>Welfare positions are assigned in <b>Annual Committees</b>. Event-specific access is set by the Super Admin in <b>Access Control → Event access</b>.</Notice></div>
       </form>
