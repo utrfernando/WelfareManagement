@@ -17,14 +17,17 @@ export default async function handler(req) {
   const url = new URL(req.url)
   const slug = url.searchParams.get('slug') || ''
   const page = await fetch(new URL('/index.html', url.origin)).then((r) => r.text())
-  const html = (body, cache) => new Response(body, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': cache, 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'strict-origin-when-cross-origin' } })
+  let reason = 'start'
+  const html = (body, cache) => new Response(body, { headers: { 'x-arena-meta': reason, 'content-type': 'text/html; charset=utf-8', 'cache-control': cache, 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'strict-origin-when-cross-origin' } })
   try {
-    if (!/^[a-z0-9-]{1,120}$/.test(slug)) return html(page, 'no-cache')
+    if (!/^[a-z0-9-]{1,120}$/.test(slug)) { reason = 'bad-slug'; return html(page, 'no-cache') }
     const res = await fetch(`${SUPABASE_URL}/rest/v1/public_events?slug=eq.${slug}&select=name,description,banner_url,start_date,end_date,start_time,end_time,venue,property`, {
       headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` },
     })
+    reason = `lookup-${res.status}-${SUPABASE_URL === envUrl ? 'env' : 'default'}-url`
     const e = res.ok ? (await res.json())[0] : null
     if (!e) return html(page, 'no-cache')
+    reason = 'ok'
     const when = `${day(e.start_date)}${e.end_date !== e.start_date ? ` – ${day(e.end_date)}` : ''}${e.start_time ? ` · ${time(e.start_time)}${e.end_time ? ` – ${time(e.end_time)}` : ''}` : ''}`
     const desc = [when, e.venue, e.description].filter(Boolean).join(' · ').slice(0, 280)
     const image = e.banner_url || `${url.origin}/og.png`
@@ -38,7 +41,8 @@ export default async function handler(req) {
       .replace(/<meta name="description"[^>]*>/, `<meta name="description" content="${esc(desc)}" />`)
     out = out.replace('</head>', `${tags.map(([p, c]) => `    <meta property="${p}" content="${esc(c)}" />`).join('\n')}\n  </head>`)
     return html(out, 'public, max-age=0, s-maxage=300')
-  } catch {
+  } catch (err) {
+    reason = 'error-' + String(err && err.message || err).replace(/[^\w .-]/g, '').slice(0, 80)
     return html(page, 'no-cache')
   }
 }
