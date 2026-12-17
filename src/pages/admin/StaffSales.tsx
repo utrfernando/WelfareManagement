@@ -60,6 +60,14 @@ export default function StaffSales() {
   // People at a property (not Head Office) only see the sales their own staff bought (migration 0026)
   // and follow them up; Head Office records the sales, takes the cash and hands the items over.
   const hoStaff = !props.ho || properties.some((p) => p.id === props.ho!.id)
+  // A sales person at a property sells to their own staff, from the umbrellas Head Office sent them (0032).
+  // The sale and its money are still Head Office's.
+  const ownProp = !hoStaff && properties.length === 1 ? properties[0].id : null
+  const propStock = useQuery({ queryKey: ['counter-stock', 'property', ownProp], enabled: !!ownProp, retry: false,
+    queryFn: () => rpc<{ variant_id: string; received: number; handed: number; in_hand: number }[]>('property_counter_stock', { p_property: ownProp }) })
+  const sellHere = !!ownProp && propStock.isSuccess && can('orders', 'create')
+  // may record payment, hand over or invoice this sale
+  const mine = (s: Sale) => hoStaff || (!!ownProp && propStock.isSuccess && (s.buyer_property_id ?? props.ho?.id) === ownProp)
   // Head Office people can pick a property in the header to see just that property's staff, as they see it.
   // Head Office (or all properties) shows the whole Head Office welfare project.
   const focus = hoStaff && props.ho && viewProperty && viewProperty !== props.ho.id ? viewProperty : null
@@ -112,7 +120,8 @@ export default function StaffSales() {
   }, [all])
   const hand = (stock.data ?? []).reduce((a, r) => ({ taken: a.taken + r.taken, handed: a.handed + r.handed, inHand: a.inHand + r.in_hand, stores: a.stores + r.in_stores }), { taken: 0, handed: 0, inHand: 0, stores: 0 })
   const waiting = t.all.qty - t.handed.qty // sold but not yet handed over
-  const inHand = (variantId: string) => stock.data?.find((r) => r.variant_id === variantId)?.in_hand ?? 0
+  const inHand = (variantId: string) => (ownProp ? propStock.data : stock.data)?.find((r) => r.variant_id === variantId)?.in_hand ?? 0
+  const ownInHand = (propStock.data ?? []).reduce((n, r) => n + r.in_hand, 0)
 
   const act = useAction(async (a: { kind: 'pay' | 'hand'; s: Sale }) => {
     if (a.kind === 'pay') return rpc<string>('record_cash_payment', { p_order: a.s.id, p_amount: Number(a.s.total), p_collected_at: new Date().toISOString(), p_remarks: null })
@@ -154,11 +163,11 @@ export default function StaffSales() {
     { key: 'h', header: 'Handed over', hideOnMobile: true, sortValue: (s) => (handed(s) ? 1 : 0), cell: (s) => handed(s) ? <Badge tone="green">Yes</Badge> : <Badge>No</Badge> },
     { key: 'x', header: '', className: 'text-right', cell: (s) => (
       <div className="flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
-        {hoStaff && !paid(s) && can('payments', 'create') && <Button size="sm" variant="secondary" onClick={() => pay(s)} disabled={act.isPending}><Banknote />Paid</Button>}
-        {hoStaff && paid(s) && !handed(s) && can('orders', 'edit') && <Button size="sm" variant="secondary" onClick={() => handOver(s)} disabled={act.isPending}><HandCoins />Hand over</Button>}
+        {mine(s) && !paid(s) && can('payments', 'create') && <Button size="sm" variant="secondary" onClick={() => pay(s)} disabled={act.isPending}><Banknote />Paid</Button>}
+        {mine(s) && paid(s) && !handed(s) && can('orders', 'edit') && <Button size="sm" variant="secondary" onClick={() => handOver(s)} disabled={act.isPending}><HandCoins />Hand over</Button>}
         <Dropdown trigger={<Button size="icon" variant="ghost" className="size-8" aria-label="More actions"><MoreHorizontal /></Button>} items={[
           { label: <><Printer />Print receipt</>, onSelect: () => doc('receipt', undefined, s), hidden: !verifiedPayment(s) },
-          { label: <><FileText />{s.invoice_no ? `Reprint invoice ${s.invoice_no}` : 'Issue invoice'}</>, onSelect: () => doc('invoice', undefined, s), hidden: !hoStaff && !s.invoice_no },
+          { label: <><FileText />{s.invoice_no ? `Reprint invoice ${s.invoice_no}` : 'Issue invoice'}</>, onSelect: () => doc('invoice', undefined, s), hidden: !mine(s) && !s.invoice_no },
           { label: <><Building2 />Change buyer's property</>, onSelect: () => setBuyerEdit(s), hidden: !hoStaff || !buyerReady || !can('orders', 'edit') },
           'sep',
           { label: <><ExternalLink />Open order</>, onSelect: () => nav(`/admin/orders/${s.id}`) },
@@ -197,9 +206,12 @@ export default function StaffSales() {
           <Button variant="outline" onClick={printPage}><Printer />Print</Button>
           {can('orders', 'export') && <Button variant="outline" onClick={exportList}><Download />Export Excel</Button>}
           {hoStaff && (can('orders', 'create') || can('inventory', 'edit')) && <Button variant="outline" onClick={() => setTakeOpen(true)}><PackagePlus />Take from stores</Button>}
-          {hoStaff && can('orders', 'create') && <Button onClick={() => setOpen(true)}><Plus />New sale</Button>}
+          {(hoStaff || sellHere) && can('orders', 'create') && <Button onClick={() => setOpen(true)}><Plus />New sale</Button>}
         </>} /></div>
-      {!hoStaff && <div className="mb-4 print:hidden"><Notice>Staff sales are a <b>Head Office welfare project</b>, so you can see every property's sales here. Head Office records the sales, receives the money, sends the umbrellas and hands them over; ask Head Office welfare to change anything.</Notice></div>}
+      {!hoStaff && <div className="mb-4 print:hidden"><Notice>{sellHere
+        ? <>Staff sales are a <b>Head Office welfare project</b>. You record sales to <b>{properties[0].name}</b> staff, take their cash and hand over the umbrellas Head Office sent you
+            ({ownInHand} in hand now). All the money belongs to Head Office welfare. You can see every property's sales; only Head Office changes the others.</>
+        : <>Staff sales are a <b>Head Office welfare project</b>, so you can see every property's sales here. Head Office records the sales, receives the money, sends the umbrellas and hands them over; ask Head Office welfare to change anything.</>}</Notice></div>}
       {propView && <>
         <div className="mb-4 print:hidden"><Notice>{hoStaff
           ? <>Showing only the sales bought by <b>{myProps}</b> staff. The money is still Head Office welfare's. Choose Head Office in the header to see every staff sale.</>
@@ -251,14 +263,14 @@ export default function StaffSales() {
             }).filter((r) => r.sent || r.ordered)} />
         </TabsContent>}
         {!propView && hoStaff && seeProfit && <TabsContent value="profit"><SalesProfit /></TabsContent>}
-        <TabsContent value="pending"><PendingByDept sales={all.filter((s) => !paid(s))} onPay={hoStaff && can('payments', 'create') ? pay : undefined}
-          onInvoice={hoStaff ? (s) => doc('invoice', undefined, s) : undefined} /></TabsContent>
+        <TabsContent value="pending"><PendingByDept sales={all.filter((s) => !paid(s))} mine={mine} onPay={can('payments', 'create') ? pay : undefined}
+          onInvoice={(s) => doc('invoice', undefined, s)} /></TabsContent>
       </Tabs>
       {takeOpen && <TakeFromStoresDialog variants={variants.data ?? []} stock={stock.data ?? []} inval={inval} onClose={() => setTakeOpen(false)}
         forReady={issues.data?.ready ?? false} props={props.list} defaultFor={focus ?? props.ho?.id ?? ''} hoId={props.ho?.id ?? ''} />}
       {buyerEdit && <BuyerDialog sale={buyerEdit} props={props.list} current={buyerOf(buyerEdit)} inval={inval} onClose={() => setBuyerEdit(null)} />}
       {open && <NewSaleDialog variants={variants.data ?? []} known={sales.data?.rows ?? []} inHand={inHand} onClose={() => setOpen(false)} inval={inval} buyerReady={buyerReady} props={props.list} hoId={props.ho?.id ?? ''}
-        defaultBuyer={focus ?? props.ho?.id ?? ''}
+        defaultBuyer={ownProp ?? focus ?? props.ho?.id ?? ''} lockBuyer={!!ownProp}
         onDone={(r) => { if (r.receipt_no) offerReceipt(r.receipt_no, r.order_id); else toast.success(`Sale ${r.order_no} saved`, { action: { label: 'Issue invoice', onClick: () => void doc('invoice', r.order_id) } }) }} />}
     </div>
   )
@@ -364,7 +376,7 @@ function BuyerDialog({ sale, props, current, inval, onClose }: { sale: Sale; pro
   )
 }
 
-function PendingByDept({ sales, onPay, onInvoice }: { sales: Sale[]; onPay?: (s: Sale) => void; onInvoice?: (s: Sale) => void }) {
+function PendingByDept({ sales, mine, onPay, onInvoice }: { sales: Sale[]; mine: (s: Sale) => boolean; onPay?: (s: Sale) => void; onInvoice?: (s: Sale) => void }) {
   const groups = useMemo(() => {
     const m = new Map<string, Sale[]>()
     for (const s of sales) { const k = s.department ?? 'No department'; m.set(k, [...(m.get(k) ?? []), s]) }
@@ -384,8 +396,8 @@ function PendingByDept({ sales, onPay, onInvoice }: { sales: Sale[]; onPay?: (s:
                 <span className="num w-8 text-center font-semibold">{qty(s)}</span>
                 <span className="num w-24 text-right">{money(s.total)}</span>
                 <span className="flex items-center gap-1.5 print:hidden">
-                  {onInvoice && <Button size="sm" variant="ghost" onClick={() => onInvoice(s)} aria-label={`Invoice for ${s.customer_name}`}><FileText /></Button>}
-                  {onPay && <Button size="sm" variant="secondary" onClick={() => onPay(s)}><Banknote />Paid</Button>}
+                  {onInvoice && mine(s) && <Button size="sm" variant="ghost" onClick={() => onInvoice(s)} aria-label={`Invoice for ${s.customer_name}`}><FileText /></Button>}
+                  {onPay && mine(s) && <Button size="sm" variant="secondary" onClick={() => onPay(s)}><Banknote />Paid</Button>}
                 </span>
               </li>))}
           </ul>
@@ -441,8 +453,9 @@ function TakeFromStoresDialog({ variants, stock, inval, onClose, forReady, props
   )
 }
 
-function NewSaleDialog({ variants, known, inHand, onClose, onDone, inval, buyerReady, props, hoId, defaultBuyer }: { variants: Variant[]; known: Sale[]; inHand: (variantId: string) => number; onClose: () => void; inval: unknown[][]
-  onDone: (r: { order_id: string; order_no: string; receipt_no: string | null }) => void; buyerReady: boolean; props: Prop[]; hoId: string; defaultBuyer: string }) {
+function NewSaleDialog({ variants, known, inHand, onClose, onDone, inval, buyerReady, props, hoId, defaultBuyer, lockBuyer }: { variants: Variant[]; known: Sale[]; inHand: (variantId: string) => number; onClose: () => void; inval: unknown[][]
+  onDone: (r: { order_id: string; order_no: string; receipt_no: string | null }) => void; buyerReady: boolean; props: Prop[]; hoId: string; defaultBuyer: string
+  /** a property's sales person: the buyer is always one of their own staff */ lockBuyer?: boolean }) {
   // starts on the property picked in the header (Head Office otherwise)
   const [buyer, setBuyer] = useState(defaultBuyer)
   const { can } = useAuth()
@@ -466,7 +479,7 @@ function NewSaleDialog({ variants, known, inHand, onClose, onDone, inval, buyerR
   function pickName(name: string) {
     const hit = people.get(name.trim().toLowerCase())
     setC((x) => ({ ...x, full_name: name, ...(hit && !x.email ? { email: hit.customer_email } : {}), ...(hit && !x.department ? { department: hit.department ?? '' } : {}) }))
-    if (hit?.buyer_property_id) setBuyer(hit.buyer_property_id)
+    if (hit?.buyer_property_id && !lockBuyer) setBuyer(hit.buyer_property_id)
   }
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()} title="New sale" description="Record a sale to an employee. Tick “Paid now” to take cash and issue the next office receipt."
@@ -490,13 +503,16 @@ function NewSaleDialog({ variants, known, inHand, onClose, onDone, inval, buyerR
           <datalist id="sale-people">{[...people.values()].map((s) => <option key={s.id} value={s.customer_name} />)}</datalist>
         </Field>
         <Field label="Email" required><Input type="email" value={c.email} onChange={(e) => setC({ ...c, email: e.target.value })} required /></Field>
-        {buyerReady && (
+        {lockBuyer && <p className="text-sm text-stone-600 sm:col-span-2">Bought by <b>{props.find((x) => x.id === defaultBuyer)?.name}</b> staff. The money goes to Head Office welfare.</p>}
+        {buyerReady && !lockBuyer && (
           <Field label="Bought by (property)" className="sm:col-span-2" hint="Only for the breakdown. The money always goes to Head Office welfare.">
             <Select value={buyer || hoId} onChange={(e) => setBuyer(e.target.value)}>{props.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</Select>
           </Field>
         )}
         {n > avail && <div className="sm:col-span-2"><Notice tone="warn">Only {avail} unsold. Add stock under Inventory first.</Notice></div>}
-        {n <= avail && short && <div className="sm:col-span-2"><Notice tone="warn">You have {hand} in hand. Untick “Handed over now”, or use “Take from stores” first.</Notice></div>}
+        {n <= avail && short && <div className="sm:col-span-2"><Notice tone="warn">{lockBuyer
+          ? <>You have {hand} from Head Office still to hand over. Untick “Handed over now”, and hand it over when Head Office sends more.</>
+          : <>You have {hand} in hand. Untick “Handed over now”, or use “Take from stores” first.</>}</Notice></div>}
         <div className="flex flex-col gap-2 rounded-2xl bg-paper p-4 sm:col-span-2">
           {can('payments', 'create') && <Checkbox label={<span><b>Paid now</b> in cash</span>} checked={paidNow} onChange={(e) => setPaidNow(e.target.checked)} />}
           {can('orders', 'edit') && <Checkbox label={<span><b>Handed over now</b></span>} checked={paidNow && handNow} disabled={!paidNow} onChange={(e) => setHandNow(e.target.checked)} />}
