@@ -6,7 +6,7 @@
   "rewrites": [
     { "source": "/events/:slug", "destination": "/api/event-meta?slug=:slug" },
     { "source": "/properties/:key", "destination": "/api/event-meta?property=:key" },
-    { "source": "/:key(head-office|ulagalla|jungle-beach|bay|chena-huts|riva|halloowella|prava|ghiri)", "destination": "/api/event-meta?property=:key" },
+    { "source": "/:key((?!(?:events|committee|properties|shop|cart|checkout|order|track|account|contact|admin|api|assets)$)[a-z0-9-]+)", "destination": "/api/event-meta?property=:key" },
     { "source": "/((?!assets/|api/).*)", "destination": "/index.html" }
   ],
   "headers": [
