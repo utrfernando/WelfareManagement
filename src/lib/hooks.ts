@@ -2,6 +2,7 @@ import { useQuery, useMutation, useQueryClient, type QueryKey } from '@tanstack/
 import { toast } from 'sonner'
 import { supabase, unwrap } from './supabase'
 import { errMsg } from './utils'
+import { useAuth } from './auth'
 
 /** Run a mutation, toast success/failure, and invalidate related queries. */
 export function useAction<TArgs = void, TResult = unknown>(fn: (a: TArgs) => Promise<TResult>, opts: { success?: string; invalidate?: QueryKey[]; onDone?: (r: TResult) => void } = {}) {
@@ -42,10 +43,13 @@ export function useStaffList() {
   })
 }
 
+/** Events for pickers and filters; follows the header property switcher. */
 export function useEventsList() {
+  const { viewProperty } = useAuth()
   return useQuery({
     queryKey: ['events-list'],
     queryFn: async () => unwrap(await supabase.from('events').select('id, name, kind, status, start_date, coordinator_id, property_id').order('start_date', { ascending: false })),
+    select: (rows) => (viewProperty ? rows.filter((e) => e.property_id === viewProperty) : rows),
   })
 }
 

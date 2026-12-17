@@ -141,7 +141,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setViewProperty,
       defaultProperty: viewProperty ?? home?.id ?? null,
       propertyName: (id) => properties.find((p) => p.id === id)?.name ?? (id && id === home?.id ? home.name : ''),
-      refresh: () => load(session),
+      // Read the live session: right after sign-in, `session` in this closure is still the old (null) one.
+      refresh: async () => {
+        const { data } = await supabase.auth.getSession()
+        setSession(data.session)
+        await load(data.session)
+      },
       signOut: async () => { await supabase.auth.signOut(); setAccess(null) },
     }
   }, [session, loading, access, load, viewProp, setViewProperty])
