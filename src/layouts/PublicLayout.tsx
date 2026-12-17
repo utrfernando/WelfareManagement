@@ -6,6 +6,7 @@ import { useAuth } from '@/lib/auth'
 import { useOrgName, useSettings } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 import { Logo } from '@/components/Logo'
+import { BackButton, hasBack } from '@/components/BackButton'
 
 const links = [
   { to: '/', label: 'Home' },
@@ -62,7 +63,10 @@ export default function PublicLayout() {
           </nav>
         )}
       </header>
-      <main key={loc.pathname} className="flex-1 animate-fade-in"><Outlet /></main>
+      <main key={loc.pathname} className="flex-1 animate-fade-in">
+        {hasBack(loc.pathname) && <div className="mx-auto max-w-7xl px-4 pt-6 sm:px-8"><BackButton /></div>}
+        <Outlet />
+      </main>
       <footer className="bg-ink text-white/60">
         <div className="mx-auto grid max-w-7xl gap-10 px-4 pt-16 pb-10 sm:px-8 md:grid-cols-[1.5fr_1fr_1fr]">
           <div>

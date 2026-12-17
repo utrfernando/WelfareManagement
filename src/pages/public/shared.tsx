@@ -116,7 +116,7 @@ export type Notice = { id: string; title: string; body: string | null; link_url:
 
 export function NoticeBoard({ notices }: { notices: Notice[] }) {
   return (
-    <section className="mx-auto max-w-7xl px-4 pt-14 sm:px-8">
+    <section className="mx-auto max-w-7xl px-4 pt-6 sm:px-8">
       <p className="mb-4 flex items-center gap-2 text-sm font-semibold text-brand-700"><Megaphone className="size-4" />Notice board</p>
       <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
         {notices.map((n) => (

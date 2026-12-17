@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, Navigate, useLocation, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeft, Building2, Check, Copy, MessageCircle } from 'lucide-react'
+import { Building2, Check, Copy, MessageCircle } from 'lucide-react'
 import { supabase, unwrap } from '@/lib/supabase'
 import { findProperty, propertySlug } from '@/lib/propertySlug'
 import { Avatar, Button, LoadingBlock } from '@/components/ui'
@@ -45,8 +45,7 @@ export default function PropertyPage() {
   const people = (committee.data ?? []).sort((a, b) => a.position_order - b.position_order || a.full_name.localeCompare(b.full_name))
   return (
     <>
-      <section className="mx-auto max-w-7xl px-4 pt-8 sm:px-8">
-        <Link to="/" className="inline-flex items-center gap-1.5 text-sm font-semibold text-stone-600 hover:text-ink"><ArrowLeft className="size-4" />Home</Link>
+      <section className="mx-auto max-w-7xl px-4 pt-4 sm:px-8">
         <div className="mt-5 flex flex-col gap-6 rounded-[28px] bg-brand-700 p-8 text-white sm:p-12 md:flex-row md:items-end md:justify-between">
           <div>
             <p className="flex items-center gap-2 text-sm font-semibold text-gold-400"><Building2 className="size-4" />Staff welfare</p>

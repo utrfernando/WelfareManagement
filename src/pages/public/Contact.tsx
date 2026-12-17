@@ -7,7 +7,7 @@ export default function Contact() {
   const c = (s.data?.contact ?? {}) as Record<string, string>
   const items = [[Mail, 'Email', c.email, c.email && `mailto:${c.email}`], [Phone, 'Phone', c.phone, c.phone && `tel:${c.phone.replace(/\s/g, '')}`], [MapPin, 'Address', c.address, null]] as const
   return (
-    <div className="mx-auto max-w-4xl px-4 pt-14 pb-20 sm:px-8">
+    <div className="mx-auto max-w-4xl px-4 pt-6 pb-20 sm:px-8">
       <h1 className="font-display text-[44px] leading-[0.95] font-extrabold text-ink sm:text-[64px]">Contact us</h1>
       <p className="mt-2 text-stone-600">Questions about events, merchandise or welfare support? Reach the committee here.</p>
       <div className="mt-8 grid gap-4 sm:grid-cols-3">

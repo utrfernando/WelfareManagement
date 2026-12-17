@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { ChevronLeft, ShoppingBag } from 'lucide-react'
+import { ShoppingBag } from 'lucide-react'
 import { toast } from 'sonner'
 import { supabase, unwrap } from '@/lib/supabase'
 import { useCart } from '@/lib/cart'
@@ -42,8 +42,7 @@ export default function ProductPage() {
   const sizeAvail = (s: string) => variants.some((v) => v.size === s && (!colour || v.colour === colour) && v.available > 0)
   const colourAvail = (c: string) => variants.some((v) => v.colour === c && (!size || v.size === size) && v.available > 0)
   return (
-    <div className="mx-auto max-w-7xl px-4 pt-14 pb-20 sm:px-8">
-      <Link to="/shop" className="mb-4 inline-flex items-center gap-1 text-sm text-stone-500 hover:text-brand-800"><ChevronLeft className="size-4" />Shop</Link>
+    <div className="mx-auto max-w-7xl px-4 pt-6 pb-20 sm:px-8">
       <div className="grid gap-10 md:grid-cols-2">
         <div>
           {/* whole picture shown (posters are not cropped) */}

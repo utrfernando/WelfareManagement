@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, CalendarPlus, Camera, CheckCircle2, ChevronLeft, ChevronRight, Clock, MapPin, Medal, MessageCircle, Trophy, Users, X } from 'lucide-react'
+import { CalendarPlus, Camera, CheckCircle2, ChevronLeft, ChevronRight, Clock, MapPin, Medal, MessageCircle, Trophy, Users, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { rpc, supabase, unwrap } from '@/lib/supabase'
 import { Button, Field, Input, LoadingBlock, Select, Textarea } from '@/components/ui'
@@ -31,8 +31,7 @@ export default function EventPage() {
   const upcoming = e.end_date >= today
   return (
     <>
-      <section className="mx-auto max-w-7xl px-4 pt-8 sm:px-8">
-        <Link to="/events" className="inline-flex items-center gap-1.5 text-sm font-semibold text-stone-600 hover:text-ink"><ArrowLeft className="size-4" />All events</Link>
+      <section className="mx-auto max-w-7xl px-4 pt-4 sm:px-8">
         <div className="mt-5 grid gap-3 lg:grid-cols-[1.6fr_1fr]">
           <div className="relative min-h-[320px] overflow-hidden rounded-[28px] bg-brand-700 text-white">
             {e.banner_url && <img src={e.banner_url} alt="" className="absolute inset-0 h-full w-full object-cover" />}

@@ -8,7 +8,7 @@ export default function Cart() {
   const cart = useCart()
   if (!cart.lines.length) return <div className="py-16"><EmptyState icon={ShoppingBag} title="Your cart is empty" action={<Button asChild><Link to="/shop">Browse merchandise</Link></Button>} /></div>
   return (
-    <div className="mx-auto max-w-4xl px-4 pt-14 pb-20 sm:px-8">
+    <div className="mx-auto max-w-4xl px-4 pt-6 pb-20 sm:px-8">
       <h1 className="font-display text-[44px] leading-[0.95] font-extrabold text-ink sm:text-[64px]">Your cart</h1>
       <ul className="mt-6 divide-y divide-stone-200 rounded-2xl border border-stone-200 bg-white">
         {cart.lines.map((l) => (

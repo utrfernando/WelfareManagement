@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { BackButton } from '@/components/BackButton'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { supabase, rpc } from '@/lib/supabase'
@@ -91,6 +92,7 @@ export default function Login() {
       </div>
       <div className="flex items-center justify-center p-6 sm:p-10">
         <div className="w-full max-w-[400px] animate-fade-in">
+          <BackButton className="mb-8 flex w-fit bg-paper" />
           <Link to="/" className="mb-10 flex items-center gap-2.5 lg:hidden"><Logo size={36} /><span className="font-display text-xl font-extrabold text-ink">UGA Arena</span></Link>
           <h2 className="font-display text-[40px] leading-none font-extrabold text-ink">
             {mode === 'login' ? 'Welcome back' : mode === 'request' ? 'Request a staff account' : 'Reset your password'}

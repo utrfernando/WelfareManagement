@@ -7,7 +7,6 @@ import { useAuth } from '@/lib/auth'
 import { rpc, signedUrl, supabase, unwrap } from '@/lib/supabase'
 import { useAction, useOrgName, useSettings } from '@/lib/hooks'
 import { loadDocOrder, printInvoice, printReceipt } from '@/lib/salesDocs'
-import { BackLink } from '@/layouts/AdminLayout'
 import { Badge, Button, Card, CardBody, CardHeader, DescList, Dialog, EmptyState, Field, Input, LoadingBlock, Notice, PageHeader, Select, StatusBadge, Textarea, useConfirm } from '@/components/ui'
 import { errMsg, fmtDateTime, money, titleCase } from '@/lib/utils'
 
@@ -45,7 +44,7 @@ export default function OrderDetail() {
   }
   return (
     <div>
-      <PageHeader back={o.channel === 'counter' ? <BackLink to="/admin/sales" label="Staff sales" /> : <BackLink to="/admin/orders" label="Orders" />} title={o.order_no}
+      <PageHeader title={o.order_no}
         description={<span className="flex flex-wrap items-center gap-2"><StatusBadge status={o.status} /><StatusBadge status={o.payment_status} /><span>Placed {fmtDateTime(o.created_at)}</span></span>}
         actions={<>
           {verified && <Button variant="outline" onClick={() => printDoc('receipt')}><Printer />Receipt</Button>}

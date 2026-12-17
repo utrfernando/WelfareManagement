@@ -26,7 +26,7 @@ export default function OrderStatus() {
   const [lookup, setLookup] = useState<{ no: string; email: string } | null>(orderNo && (stored || customer?.email) ? { no: orderNo, email: (stored ?? customer!.email) } : null)
   const q = useQuery({ enabled: !!lookup, queryKey: ['track', lookup], queryFn: () => rpc<Tracked | null>('track_order', { p_order_no: lookup!.no, p_email: lookup!.email }) })
   return (
-    <div className="mx-auto max-w-3xl px-4 pt-14 pb-20 sm:px-8">
+    <div className="mx-auto max-w-3xl px-4 pt-6 pb-20 sm:px-8">
       <h1 className="font-display text-[44px] leading-[0.95] font-extrabold text-ink sm:text-[64px]">{orderNo ? `Order ${orderNo}` : 'Track your order'}</h1>
       {(!lookup || q.data === null) && (
         <Card className="mt-6"><CardBody>

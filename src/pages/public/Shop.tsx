@@ -20,7 +20,7 @@ export default function Shop() {
   const list = (products.data ?? []).filter((p) => (!cat || p.category_slug === cat) && (!q || `${p.name} ${p.description ?? ''} ${p.code}`.toLowerCase().includes(q.toLowerCase())))
     .sort((a, b) => sort === 'price' ? price(a) - price(b) : sort === '-price' ? price(b) - price(a) : a.name.localeCompare(b.name))
   return (
-    <div className="mx-auto max-w-7xl px-4 pt-14 pb-20 sm:px-8">
+    <div className="mx-auto max-w-7xl px-4 pt-6 pb-20 sm:px-8">
       <h1 className="font-display text-[44px] leading-[0.95] font-extrabold text-ink sm:text-[64px]">Merchandise</h1>
       <p className="mt-3 text-lg text-stone-600">Official UGA Arena merchandise. All prices in LKR.</p>
       {customer?.member_claim && !customer.member_verified_at && <div className="mt-4"><Notice>Your membership is awaiting verification by the welfare committee. Member prices apply once verified.</Notice></div>}

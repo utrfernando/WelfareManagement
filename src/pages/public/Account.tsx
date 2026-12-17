@@ -41,7 +41,7 @@ function AuthForms() {
   const [email, setEmail] = useState('')
   if (sent) return <div className="mx-auto max-w-lg px-4 py-16"><Notice>Check your email to confirm your account, then sign in.</Notice></div>
   return (
-    <div className="mx-auto max-w-md px-4 pt-14 pb-20 sm:px-8">
+    <div className="mx-auto max-w-md px-4 pt-6 pb-20 sm:px-8">
       <h1 className="mb-6 text-center font-display text-[40px] leading-none font-extrabold text-ink">Customer account</h1>
       <Tabs defaultValue="login">
         <TabsList className="w-full"><TabsTrigger value="login" className="flex-1">Sign in</TabsTrigger><TabsTrigger value="register" className="flex-1">Register</TabsTrigger></TabsList>
@@ -80,7 +80,7 @@ function CustomerHome() {
     catch (err) { toast.error(errMsg(err)) } finally { setBusy(false) }
   }
   return (
-    <div className="mx-auto max-w-5xl px-4 pt-14 pb-20 sm:px-8">
+    <div className="mx-auto max-w-5xl px-4 pt-6 pb-20 sm:px-8">
       <div className="mb-6 flex items-center justify-between"><div><h1 className="font-display text-[40px] leading-none font-extrabold text-ink">Hello, {customer.full_name.split(' ')[0]}</h1><p className="text-sm text-stone-500">Customer {customer.customer_no}</p></div>
         <Button variant="outline" onClick={signOut}>Sign out</Button></div>
       <div className="grid gap-6 md:grid-cols-3">

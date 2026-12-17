@@ -8,7 +8,6 @@ import { rpc, supabase, unwrap } from '@/lib/supabase'
 import { useAction, useOrgName } from '@/lib/hooks'
 import { exportExcel, exportPdf } from '@/lib/export'
 import { EVENT_PERMISSIONS } from '@/lib/permissions'
-import { BackLink } from '@/layouts/AdminLayout'
 import { Badge, Button, Card, CardBody, CardHeader, DataTable, Dialog, Dropdown, EmptyState, Field, Input, LoadingBlock, PageHeader, Select, StatCard, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger, type Column } from '@/components/ui'
 import { SimpleCrud } from '@/components/SimpleCrud'
 import { EventPhotos, EventSignups } from '@/components/EventPublic'
@@ -41,7 +40,7 @@ export default function EventDetail() {
 
   return (
     <div>
-      <PageHeader back={<BackLink to={`/admin/events${ev.kind !== 'general' ? `?kind=${ev.kind}` : ''}`} label="Events" />}
+      <PageHeader
         title={ev.name}
         description={<span className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <StatusBadge status={ev.status} /><Badge tone="gold">{ev.event_categories?.name}</Badge>

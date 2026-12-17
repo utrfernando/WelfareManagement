@@ -9,6 +9,7 @@ import { useAuth } from '@/lib/auth'
 import { supabase, rpc } from '@/lib/supabase'
 import { Avatar, Dropdown } from '@/components/ui'
 import { Logo } from '@/components/Logo'
+import { BackButton } from '@/components/BackButton'
 import { ChangePasswordGate } from '@/components/UserPasswords'
 import { PropertySwitcher } from '@/components/Property'
 import { cn } from '@/lib/utils'
@@ -179,7 +180,7 @@ export default function AdminLayout() {
             { label: <><LogOut />Sign out</>, onSelect: async () => { await auth.signOut(); nav('/admin/login') }, danger: true },
           ]} />
       </header>
-      <main key={loc.pathname} className="mx-auto max-w-7xl animate-fade-in px-4 py-6 sm:px-8 lg:pt-8 lg:pb-12 print:max-w-none print:animate-none print:p-0"><Outlet /></main>
+      <main key={loc.pathname} className="mx-auto max-w-7xl animate-fade-in px-4 py-6 sm:px-8 lg:pt-8 lg:pb-12 print:max-w-none print:animate-none print:p-0"><BackButton className="mb-4 flex w-fit" /><Outlet /></main>
       <ChangePasswordGate />
     </div>
   )

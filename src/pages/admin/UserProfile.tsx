@@ -7,7 +7,6 @@ import { useAuth } from '@/lib/auth'
 import { rpc, supabase, unwrap } from '@/lib/supabase'
 import { useAction } from '@/lib/hooks'
 import { ACTIONS, EVENT_PERMISSIONS, MODULES } from '@/lib/permissions'
-import { BackLink } from '@/layouts/AdminLayout'
 import { Avatar, Badge, Button, Card, CardBody, CardHeader, Checkbox, DescList, Dialog, EmptyState, Field, Input, LoadingBlock, Notice, PageHeader, Select, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui'
 import { errMsg, fmtDateTime, titleCase } from '@/lib/utils'
 import { UserDialog, useUsersData, type UserRow } from './Users'
@@ -35,7 +34,7 @@ export default function UserProfile() {
 
   return (
     <div>
-      <PageHeader back={<BackLink to="/admin/users" label="Users" />} title={
+      <PageHeader title={
         <span className="flex items-center gap-3"><Avatar name={u.full_name} url={u.avatar_url} size={48} />{u.full_name}</span>}
         actions={<div className="flex flex-wrap gap-2">
           {can('user_management', 'edit') && (isSuperAdmin || (u.system_roles?.level ?? 3) > 2 || u.id === staff?.id) && <>
