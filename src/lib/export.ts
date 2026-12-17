@@ -75,7 +75,7 @@ export async function exportPdf(opts: { module: string; title: string; subtitle?
   doc.save(`${slug(opts.title)}-${fileStamp()}.pdf`)
 }
 
-type DocItem = { name: string; qty: number; unit?: number; total: number }
+type DocItem = { name: string; detail?: string; qty: number; unit?: number; total: number }
 type PdfDoc = InstanceType<typeof import('jspdf').jsPDF>
 
 /** Header + details + item table for one copy of a receipt/invoice, starting at y. Returns the y after it. */
@@ -101,7 +101,7 @@ function drawSalesDoc(doc: PdfDoc, autoTable: (d: PdfDoc, o: object) => void, y:
   autoTable(doc, {
     startY: fy, margin: { left: 50, right: 50 },
     head: [['Item', 'Qty', 'Unit (Rs.)', 'Amount (Rs.)']],
-    body: o.items.map((i) => [i.name, String(i.qty), i.unit != null ? cell(i.unit, true) : '', cell(i.total, true)]),
+    body: o.items.map((i) => [[i.name, i.detail].filter(Boolean).join(' · '), String(i.qty), i.unit != null ? cell(i.unit, true) : '', cell(i.total, true)]),
     foot: [[o.totalLabel, '', '', cell(o.total, true)]],
     styles: { fontSize: 9, cellPadding: 4 }, headStyles: { fillColor: [15, 119, 69] }, footStyles: { fillColor: [249, 194, 46], textColor: 13, fontStyle: 'bold' },
     columnStyles: { 1: { halign: 'center', cellWidth: 40 }, 2: { halign: 'right', cellWidth: 80 }, 3: { halign: 'right', cellWidth: 90 } },
@@ -139,22 +139,135 @@ export async function receiptPdf(r: { orgName: string; receiptNo: string; orderN
   doc.save(`receipt-${r.receiptNo}.pdf`)
 }
 
-/** Invoice for an order (amount due, or settled if already paid). */
-export async function invoicePdf(r: { orgName: string; invoiceNo: string; orderNo: string; date: string; customer: string; email?: string | null; department?: string | null
-  seller?: string | null; items: DocItem[]; total: number; paid?: { receiptNo: string; date: string } | null }) {
+/** The round UGA mark (public/favicon.svg) as a PNG for jsPDF; null if it can't be drawn. */
+async function logoPng(): Promise<string | null> {
+  try {
+    const img = new Image(); img.src = '/favicon.svg'; await img.decode()
+    const c = document.createElement('canvas'); c.width = c.height = 240
+    c.getContext('2d')!.drawImage(img, 0, 0, 240, 240)
+    return c.toDataURL('image/png')
+  } catch { return null }
+}
+
+export type InvoiceData = { orgName: string; invoiceNo: string; orderNo: string; date: string; customer: string; email?: string | null; department?: string | null
+  seller?: string | null; items: DocItem[]; total: number; paid?: { receiptNo: string; date: string } | null }
+
+/** Invoice for an order (amount due, or settled if already paid): downloads the PDF. */
+export async function invoicePdf(r: InvoiceData) { (await buildInvoice(r)).save(`invoice-${r.invoiceNo}.pdf`) }
+
+/** Draws the invoice and returns the jsPDF document. */
+export async function buildInvoice(r: InvoiceData) {
   const { jsPDF } = await import('jspdf')
   const autoTable = (await import('jspdf-autotable')).default as unknown as (d: PdfDoc, o: object) => void
   const doc = new jsPDF({ unit: 'pt', format: 'a4' })
-  drawSalesDoc(doc, autoTable, 36, {
-    orgName: r.orgName, title: 'Invoice', copy: r.paid ? 'PAID' : 'AMOUNT DUE',
-    fields: [['Invoice no', r.invoiceNo], ['Invoice date', r.date], ['Bill to', r.customer], ['Department', r.department], ['Email', r.email],
-      ['Order no', r.orderNo], ['Seller', r.seller], ['Status', r.paid ? `Paid · receipt ${r.paid.receiptNo} · ${r.paid.date}` : 'Unpaid']],
-    items: r.items, totalLabel: r.paid ? 'Total (paid)' : 'Total due', total: r.total,
-    note: r.paid ? undefined : 'Please pay in cash at the office and quote the invoice number. A receipt is issued when payment is received.',
-  })
-  doc.save(`invoice-${r.invoiceNo}.pdf`)
-}
+  const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight(), L = 48, R = W - 48
+  const ink: [number, number, number] = [13, 15, 14], green: [number, number, number] = [15, 119, 69], gold: [number, number, number] = [249, 194, 46]
+  const grey = (v: number) => doc.setTextColor(v, v, v)
+  const font = (size: number, style: 'normal' | 'bold' = 'normal') => { doc.setFont('helvetica', style); doc.setFontSize(size) }
 
+  // brand band
+  doc.setFillColor(...ink); doc.rect(0, 0, W, 8, 'F'); doc.setFillColor(...gold); doc.rect(0, 8, W, 3, 'F')
+
+  // header: logo + organisation, INVOICE on the right
+  const logo = await logoPng()
+  if (logo) doc.addImage(logo, 'PNG', L, 40, 46, 46)
+  const tx = logo ? L + 58 : L
+  font(16, 'bold'); doc.setTextColor(...ink); doc.text(r.orgName, tx, 60)
+  font(9); grey(110); doc.text('Staff welfare association · Merchandise', tx, 76)
+  font(30, 'bold'); doc.setTextColor(...green); doc.text('INVOICE', R, 66, { align: 'right' })
+  font(10); grey(90); doc.text(`No. ${r.invoiceNo}`, R, 84, { align: 'right' })
+
+  // panels: bill to | invoice details | amount
+  const top = 116, ph = 92, gap = 12, pw = (R - L - gap * 2) / 3
+  const panel = (i: number, title: string, rows: [string, string | null | undefined][], fill: [number, number, number] = [246, 247, 245]) => {
+    const x = L + i * (pw + gap)
+    doc.setFillColor(...fill); doc.roundedRect(x, top, pw, ph, 6, 6, 'F')
+    font(7.5, 'bold'); grey(120); doc.text(title.toUpperCase(), x + 12, top + 18)
+    let y = top + 34
+    for (const [k, v] of rows) {
+      if (!v) continue
+      if (k === '~') {   // a plain line across the panel (email), shrunk a little if long
+        let size = 8.5; font(size); while (size > 7 && doc.getTextWidth(v) > pw - 24) font(size -= 0.5)
+        grey(70); doc.text(doc.splitTextToSize(v, pw - 24).slice(0, 2), x + 12, y)
+      } else if (k) {
+        font(8); grey(120); doc.text(k, x + 12, y)
+        font(9, 'bold'); doc.setTextColor(...ink); doc.text(doc.splitTextToSize(v, pw - 60)[0], x + 48, y)
+      }
+      else { font(10, 'bold'); doc.setTextColor(...ink); doc.text(doc.splitTextToSize(v, pw - 24).slice(0, 1), x + 12, y) }
+      y += k ? 14 : 15
+    }
+  }
+  panel(0, 'Bill to', [['', r.customer], ['Dept', r.department], ['~', r.email]])
+  panel(1, 'Invoice details', [['Date', r.date], ['Order', r.orderNo], ['Seller', r.seller]])
+  {
+    const x = L + 2 * (pw + gap)
+    doc.setFillColor(...(r.paid ? green : ink)); doc.roundedRect(x, top, pw, ph, 6, 6, 'F')
+    font(7.5, 'bold'); doc.setTextColor(...(r.paid ? [220, 240, 228] as [number, number, number] : gold)); doc.text(r.paid ? 'PAID IN FULL' : 'AMOUNT DUE', x + 12, top + 18)
+    font(20, 'bold'); doc.setTextColor(255, 255, 255); doc.text(`Rs. ${cell(r.total, true)}`, x + 12, top + 50)
+    font(8); doc.setTextColor(220, 225, 222)
+    doc.text(r.paid ? `Receipt ${r.paid.receiptNo} · ${r.paid.date}` : 'Pay in cash at the office', x + 12, top + 72)
+  }
+
+  // items
+  const details = r.items.map((i) => i.detail ?? '')
+  autoTable(doc, {
+    startY: top + ph + 24, margin: { left: L, right: W - R },
+    head: [['#', 'Item', 'Qty', 'Unit price (Rs.)', 'Amount (Rs.)']],
+    body: r.items.map((i, n) => [String(n + 1), i.name, String(i.qty), i.unit != null ? cell(i.unit, true) : '', cell(i.total, true)]),
+    theme: 'plain',
+    styles: { fontSize: 9.5, cellPadding: { top: 9, bottom: 9, left: 8, right: 8 }, textColor: ink, valign: 'top' },
+    headStyles: { fillColor: ink, textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 8.5 },
+    columnStyles: { 0: { cellWidth: 26, halign: 'center', textColor: [140, 140, 140] }, 1: { fontStyle: 'bold' }, 2: { halign: 'center', cellWidth: 44 }, 3: { halign: 'right', cellWidth: 100 }, 4: { halign: 'right', cellWidth: 100, fontStyle: 'bold' } },
+    didParseCell: (d: { section: string; column: { index: number }; row: { index: number }; cell: { styles: { minCellHeight: number } } }) => {
+      if (d.section === 'body' && details[d.row.index]) d.cell.styles.minCellHeight = 40
+    },
+    didDrawCell: (d: { section: string; column: { index: number }; row: { index: number }; cell: { x: number; y: number; width: number; height: number } }) => {
+      if (d.section !== 'body') return
+      if (d.column.index === 1 && details[d.row.index]) { font(8); grey(120); doc.text(details[d.row.index]!, d.cell.x + 8, d.cell.y + 30) }
+      if (d.column.index === 0) { doc.setDrawColor(228, 230, 227); doc.setLineWidth(0.6); doc.line(L, d.cell.y + d.cell.height, R, d.cell.y + d.cell.height) }
+    },
+  })
+  let y = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 18
+  if (y + 130 > H - 80) { doc.addPage(); y = 60 }   // keep totals and payment box off the footer
+
+  // totals
+  const sub = r.items.reduce((s, i) => s + i.total, 0)
+  const totalsTop = y - 12
+  const tw = 230, tx0 = R - tw
+  const line = (k: string, v: string, bold = false) => { font(bold ? 10 : 9, bold ? 'bold' : 'normal'); grey(bold ? 20 : 100); doc.text(k, tx0 + 10, y); doc.setTextColor(...ink); doc.text(v, R - 10, y, { align: 'right' }); y += 16 }
+  line('Subtotal', `Rs. ${cell(sub, true)}`)
+  if (Math.abs(sub - r.total) > 0.004) line(sub > r.total ? 'Discount' : 'Adjustment', `Rs. ${cell(r.total - sub, true)}`)
+  if (r.paid) line('Paid', `- Rs. ${cell(r.total, true)}`)
+  y += 2
+  doc.setFillColor(...(r.paid ? green : gold)); doc.roundedRect(tx0, y - 4, tw, 32, 5, 5, 'F')
+  font(10.5, 'bold'); doc.setTextColor(...(r.paid ? [255, 255, 255] as [number, number, number] : ink))
+  doc.text(r.paid ? 'Balance due' : 'Total due', tx0 + 10, y + 16); doc.text(`Rs. ${cell(r.paid ? 0 : r.total, true)}`, R - 10, y + 16, { align: 'right' })
+  const totalsBottom = y + 28
+
+  // left of totals: PAID stamp or how to pay
+  const lw = tx0 - L - 24, ly = totalsTop
+  void totalsBottom
+  if (r.paid) {
+    doc.setDrawColor(...green); doc.setLineWidth(2.2); doc.roundedRect(L + 6, ly + 4, 150, 64, 8, 8, 'S')
+    font(26, 'bold'); doc.setTextColor(...green); doc.text('PAID', L + 81, ly + 40, { align: 'center' })
+    font(8); doc.text(`${r.paid.date} · ${r.paid.receiptNo}`, L + 81, ly + 57, { align: 'center' })
+  } else {
+    doc.setFillColor(255, 249, 230); doc.roundedRect(L, ly, lw, 82, 6, 6, 'F'); doc.setFillColor(...gold); doc.rect(L, ly, 4, 82, 'F')
+    font(9.5, 'bold'); doc.setTextColor(...ink); doc.text('How to pay', L + 16, ly + 20)
+    font(8.5); grey(70)
+    doc.text(doc.splitTextToSize(`Pay in cash at the welfare office and quote invoice ${r.invoiceNo}. You'll get an official receipt when payment is received.`, lw - 30), L + 16, ly + 36)
+  }
+
+  // footer
+  const fy = H - 64
+  doc.setDrawColor(228, 230, 227); doc.setLineWidth(0.8); doc.line(L, fy, R, fy)
+  font(10, 'bold'); doc.setTextColor(...green); doc.text('Thank you for supporting staff welfare!', L, fy + 20)
+  font(8); grey(130); doc.text('Every purchase goes to welfare activities for our team.', L, fy + 33)
+  doc.text(`${r.orgName} · Issued ${new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}`, R, fy + 20, { align: 'right' })
+  doc.text('This is a computer-generated invoice.', R, fy + 33, { align: 'right' })
+  doc.setFillColor(...gold); doc.rect(0, H - 6, W, 6, 'F')
+  return doc
+}
 export function download(blob: Blob, name: string) {
   const a = document.createElement('a')
   a.href = URL.createObjectURL(blob); a.download = name; a.click()

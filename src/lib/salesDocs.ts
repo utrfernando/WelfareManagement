@@ -11,7 +11,7 @@ export type DocOrder = {
 }
 export const DOC_ORDER_SELECT = 'id, order_no, customer_name, customer_email, department, total, created_at, invoice_no, invoice_issued_at, order_items(product_name, size, colour, qty, unit_price, line_total), payments(status, method, amount, receipt_no, collected_at, verified_at, collector:users!payments_collected_by_fkey(full_name))'
 
-const items = (o: DocOrder) => o.order_items.map((i) => ({ name: [i.product_name, i.size, i.colour].filter(Boolean).join(' · '), qty: i.qty, unit: Number(i.unit_price), total: Number(i.line_total) }))
+const items = (o: DocOrder) => o.order_items.map((i) => ({ name: i.product_name, detail: [i.size && `Size ${i.size}`, i.colour].filter(Boolean).join(' · ') || undefined, qty: i.qty, unit: Number(i.unit_price), total: Number(i.line_total) }))
 export const verifiedPayment = (o: Pick<DocOrder, 'payments'>) => o.payments.find((p) => p.status === 'verified' && p.receipt_no)
 
 export async function loadDocOrder(id: string) {
