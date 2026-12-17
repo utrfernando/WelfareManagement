@@ -132,7 +132,7 @@ export function EventDialog({ ev, onClose, defaultKind }: { ev?: EventRow; onClo
         <Field label="End time" hint="Optional"><Input type="time" name="end_time" defaultValue={ev?.end_time?.slice(0, 5) ?? ''} /></Field>
         <Field label="Venue"><Input name="venue" defaultValue={ev?.venue ?? ''} /></Field>
         <Field label="Event coordinator" hint="Coordinators manage the event and submit expenses but cannot approve them">
-          <Select name="coordinator_id" defaultValue={ev?.coordinator_id ?? ''}><option value="">None</option>{(staff.data ?? []).filter((s) => s.status === 'active').map((s) => <option key={s.id} value={s.id}>{s.full_name}</option>)}</Select>
+          <Select key={staff.data ? 'ready' : 'loading'} name="coordinator_id" defaultValue={ev?.coordinator_id ?? ''}><option value="">None</option>{(staff.data ?? []).filter((s) => s.status === 'active').map((s) => <option key={s.id} value={s.id}>{s.full_name}</option>)}</Select>
         </Field>
         <Field label="Allocated budget (Rs.)"><Input type="number" name="allocated_budget" min={0} step="0.01" defaultValue={ev?.allocated_budget ?? 0} disabled={!!ev && !can('financial_management', 'edit') && !canAny(['events', 'edit'])} /></Field>
         <Field label="Expected income (Rs.)"><Input type="number" name="expected_income" min={0} step="0.01" defaultValue={ev?.expected_income ?? 0} /></Field>

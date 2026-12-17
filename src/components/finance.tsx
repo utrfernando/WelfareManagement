@@ -188,7 +188,7 @@ function CorrectionDialog({ txn, onClose }: { txn: Txn; onClose: () => void }) {
       footer={<><Button variant="outline" onClick={onClose}>Cancel</Button><Button form="corr-form" loading={save.isPending}>Submit correction</Button></>}>
       <form id="corr-form" className="space-y-3" onSubmit={(e) => { e.preventDefault(); save.mutate(Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>) }}>
         <Field label="Correct amount (Rs.)" required><Input name="amount" type="number" step="0.01" min="0.01" defaultValue={txn.amount} required /></Field>
-        <Field label="Category"><Select name="category_id" defaultValue={txn.category_id}>{(cats.data ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></Field>
+        <Field label="Category"><Select key={cats.data ? 'ready' : 'loading'} name="category_id" defaultValue={txn.category_id}>{(cats.data ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></Field>
         <Field label="Date"><Input name="date" type="date" defaultValue={txn.date} /></Field>
         <Field label="Description"><Textarea name="description" defaultValue={txn.description} rows={2} /></Field>
         <Field label="Reason for correction" required><Textarea name="reason" required rows={2} /></Field>
