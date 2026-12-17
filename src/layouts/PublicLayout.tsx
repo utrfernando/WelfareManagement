@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
+import { Link, NavLink, Outlet, useLocation, useSearchParams } from 'react-router-dom'
 import { ArrowUpRight, Mail, MapPin, Menu, Phone, ShoppingBag, User, X } from 'lucide-react'
 import { useCart } from '@/lib/cart'
 import { useAuth } from '@/lib/auth'
@@ -7,6 +7,8 @@ import { useOrgName, useSettings } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 import { Logo } from '@/components/Logo'
 import { BackButton, hasBack } from '@/components/BackButton'
+import { findProperty, propertySlug } from '@/lib/propertySlug'
+import { usePublicProperties } from '@/pages/public/shared'
 
 const links = [
   { to: '/', label: 'Home' },
@@ -16,6 +18,7 @@ const links = [
   { to: '/track', label: 'Track order' },
   { to: '/contact', label: 'Contact' },
 ]
+const BROWSING_KEY = 'arena.browsingProperty'
 
 export default function PublicLayout() {
   const { count } = useCart()
@@ -26,6 +29,24 @@ export default function PublicLayout() {
   const [open, setOpen] = useState(false)
   const loc = useLocation()
   useEffect(() => { setOpen(false); window.scrollTo({ top: 0 }) }, [loc.pathname])
+  // The property being browsed (from /properties/:slug or ?property=CODE) follows every site link,
+  // so Events, Committee and the rest open on that property until "All properties" is chosen.
+  const [params] = useSearchParams()
+  const props = usePublicProperties()
+  const onPropertyPage = loc.pathname.match(/^\/properties\/([^/]+)/)?.[1]
+  const fromUrl = onPropertyPage ?? params.get('property') ?? undefined
+  // Detail pages (an event, a product, the cart, checkout, an order) have no property of their own in
+  // the address, so they keep the property being browsed. A list page without one means "All properties".
+  const detail = /^\/(events|shop|order)\/[^/]+|^\/(cart|checkout)$/.test(loc.pathname)
+  const remembered = (() => { try { return sessionStorage.getItem(BROWSING_KEY) ?? undefined } catch { return undefined } })()
+  const current = findProperty(props.data, fromUrl ?? (detail ? remembered : undefined))
+  useEffect(() => {
+    try {
+      if (fromUrl) sessionStorage.setItem(BROWSING_KEY, fromUrl)
+      else if (!detail) sessionStorage.removeItem(BROWSING_KEY)
+    } catch { /* storage blocked: links just won't remember the property */ }
+  }, [fromUrl, detail])
+  const href = (to: string) => !current ? to : to === '/' ? `/properties/${propertySlug(current.name)}` : `${to}?property=${current.code}`
   return (
     <div className="flex min-h-screen flex-col bg-paper">
       <header className="sticky top-0 z-40 bg-white">
@@ -36,7 +57,7 @@ export default function PublicLayout() {
           </Link>
           <nav className="hidden flex-1 items-center justify-center gap-1 whitespace-nowrap lg:flex" aria-label="Site">
             {links.map((l) => (
-              <NavLink key={l.to} to={l.to} end={l.to === '/'}
+              <NavLink key={l.to} to={href(l.to)} end={l.to === '/'}
                 className={({ isActive }) => cn('rounded-full px-4 py-2 text-[14.5px] font-semibold transition-colors',
                   isActive ? 'bg-paper text-ink' : 'text-stone-600 hover:text-ink')}>{l.label}</NavLink>
             ))}
@@ -58,7 +79,7 @@ export default function PublicLayout() {
         {open && (
           <nav className="animate-fade-in border-t border-ink/[0.06] bg-white px-4 py-4 lg:hidden">
             {[...links, { to: staff ? '/admin' : '/admin/login', label: staff ? 'Admin portal' : 'Member login' }].map((l) => (
-              <Link key={l.to} to={l.to} className="block py-2.5 font-display text-2xl font-extrabold text-ink">{l.label}</Link>
+              <Link key={l.to} to={l.to.startsWith('/admin') ? l.to : href(l.to)} className="block py-2.5 font-display text-2xl font-extrabold text-ink">{l.label}</Link>
             ))}
           </nav>
         )}
@@ -75,7 +96,7 @@ export default function PublicLayout() {
           </div>
           <div>
             <p className="mb-4 text-sm font-semibold text-white">Explore</p>
-            {links.map((l) => <Link key={l.to} to={l.to} className="block py-1.5 text-[15px] transition-colors hover:text-gold-400">{l.label}</Link>)}
+            {links.map((l) => <Link key={l.to} to={href(l.to)} className="block py-1.5 text-[15px] transition-colors hover:text-gold-400">{l.label}</Link>)}
           </div>
           <div className="space-y-3 text-[15px]">
             <p className="mb-4 text-sm font-semibold text-white">Get in touch</p>
