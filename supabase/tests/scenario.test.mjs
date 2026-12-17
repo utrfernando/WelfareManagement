@@ -45,6 +45,24 @@ await step('a visitor can check a username before requesting a staff account', a
   assert.equal(await one(null, `select email_for_login('nobody')`), null)
 })
 
+await step('username sign-in lookups are limited per internet address; email sign-in never is', async () => {
+  const lookup = (ip, id) => db.transaction(async (tx) => {
+    await tx.query(`select set_config('request.jwt.claims', '{"role":"anon"}', true), set_config('request.headers', $1, true)`, [JSON.stringify({ 'x-forwarded-for': `${ip}, 10.0.0.1` })])
+    await tx.exec(`set local role anon`)
+    return Object.values((await tx.query(`select email_for_login($1)`, [id])).rows[0])[0]
+  })
+  for (let i = 0; i < 10; i++) await lookup('203.0.113.7', `guess${i}`)
+  await rejects(lookup('203.0.113.7', 'guess10'), /Too many sign-in attempts/)
+  assert.equal(await lookup('203.0.113.7', 'Someone@Test.lk'), 'someone@test.lk')   // email: no lookup, no limit
+  assert.equal(await lookup('198.51.100.9', 'guess11'), null)                         // another address is unaffected
+  await rejects(as(null, `select count(*) from login_lookups`))                        // the log is private
+})
+
+await step('visitors read public settings but not who changed them', async () => {
+  assert.ok((await as(null, `select key, value, is_public from system_settings`)).length > 0)
+  await rejects(as(null, `select updated_by from system_settings`), /permission denied/)
+})
+
 // --- accounts & access --------------------------------------------------------------
 const SA = await signUp('sa@test.lk', { account_type: 'staff', full_name: 'Super Admin', username: 'superadmin' })
 const C = await signUp('coord@test.lk', { account_type: 'staff', full_name: 'Event Coordinator', username: 'coord' })
@@ -632,5 +650,93 @@ await step('the Super Admin manages every property directly', async () => {
   assert.equal(acc.properties.length, 9)
   assert.ok(acc.all_properties)
 })
+
+await step('staff sales are a Head Office project: the money is Head Office\'s whoever records the sale', async () => {
+  const v = (await db.query(`select v.id from product_variants v join products p on p.id = v.product_id
+    where v.is_active and p.status <> 'archived' and v.stock_qty - v.reserved_qty > 2 limit 1`)).rows[0]
+  assert.ok(v, 'a product with stock')
+  // someone based at Riva who can see every property records a staff sale
+  const multi = await one(T, `select admin_create_user('multi@riva.lk','Riva-pass-2026!','Riva Multi','rivamulti',null,$1,null,false,$2)`, [await roleId('admin'), RIVA])
+  await as(T, `select admin_set_user_property($1,$2,true)`, [multi, RIVA])
+  await as(multi, `select take_from_stores($1, 1, 'for a sale')`, [v.id])
+  assert.equal(await one(T, `select property_id from counter_stock_issues where created_by = $1 order by created_at desc limit 1`, [multi]), HO)
+  const sale = await one(multi, `select create_counter_sale($1::jsonb)`, [JSON.stringify({ customer: { full_name: 'Riva Buyer', email: 'rb@test.lk', department: 'Riva' }, items: [{ variant_id: v.id, qty: 1 }] })])
+  assert.equal(await one(T, `select property_id from orders where id = $1`, [sale.order_id]), HO)
+  await rejects(as(T, `update orders set property_id = $1 where id = $2 returning id`, [RIVA, sale.order_id]).then(async () => {
+    if (await one(T, `select property_id from orders where id = $1`, [sale.order_id]) !== HO) throw new Error('moved')
+    throw new Error('stayed at Head Office')
+  }), /stayed at Head Office/)
+  // Riva-only staff cannot record Head Office's staff sales
+  await rejects(as(RA, `select create_counter_sale($1::jsonb)`, [JSON.stringify({ customer: { full_name: 'X Y', email: 'xy@test.lk' }, items: [{ variant_id: v.id, qty: 1 }] })]), /Head Office welfare project|Permission/)
+  assert.equal(Number((await db.query(`select count(*) from orders where channel = 'counter' and property_id <> $1`, [HO])).rows[0].count), 0)
+  assert.equal(Number((await db.query(`select count(*) from counter_stock_issues where property_id <> $1`, [HO])).rows[0].count), 0)
+})
+await step('staff sales record the buyer\'s property for the breakdown; the sale stays Head Office\'s', async () => {
+  const v = (await db.query(`select v.id from product_variants v join products p on p.id = v.product_id
+    where v.is_active and p.status <> 'archived' and v.stock_qty - v.reserved_qty > 2 limit 1`)).rows[0]
+  const sale = await one(T, `select create_staff_sale($1::jsonb)`, [JSON.stringify({ customer: { full_name: 'Riva Chef', email: 'chef@riva.lk' }, items: [{ variant_id: v.id, qty: 1 }], buyer_property_id: RIVA })])
+  const o = (await db.query(`select property_id, buyer_property_id from orders where id = $1`, [sale.order_id])).rows[0]
+  assert.deepEqual([o.property_id, o.buyer_property_id], [HO, RIVA])
+  const plain = await one(T, `select create_staff_sale($1::jsonb)`, [JSON.stringify({ customer: { full_name: 'HO Person', email: 'ho@test.lk' }, items: [{ variant_id: v.id, qty: 1 }] })])
+  assert.equal(await one(T, `select buyer_property_id from orders where id = $1`, [plain.order_id]), HO)
+  await as(T, `select set_staff_sale_buyer($1, $2)`, [plain.order_id, GHIRI])
+  assert.deepEqual(Object.values((await db.query(`select property_id, buyer_property_id from orders where id = $1`, [plain.order_id])).rows[0]), [HO, GHIRI])
+  await rejects(as(E, `select set_staff_sale_buyer($1, $2)`, [plain.order_id, RIVA]))
+  await rejects(as(T, `select create_staff_sale($1::jsonb)`, [JSON.stringify({ customer: { full_name: 'X Y', email: 'xy@test.lk' }, items: [{ variant_id: v.id, qty: 1 }], buyer_property_id: crypto.randomUUID() })]), /buyer's property/)
+})
+await step('every property sees all staff sales (a Head Office project), and cannot change them', async () => {
+  const v = (await db.query(`select v.id from product_variants v join products p on p.id = v.product_id
+    where v.is_active and p.status <> 'archived' and v.stock_qty - v.reserved_qty > 2 limit 1`)).rows[0]
+  const rivaSale = await one(T, `select create_staff_sale($1::jsonb)`, [JSON.stringify({ customer: { full_name: 'Riva Driver', email: 'driver@riva.lk' }, items: [{ variant_id: v.id, qty: 2 }], buyer_property_id: RIVA })])
+  const hoSale = await one(T, `select create_staff_sale($1::jsonb)`, [JSON.stringify({ customer: { full_name: 'HO Clerk', email: 'clerk@ho.lk' }, items: [{ variant_id: v.id, qty: 1 }] })])
+  // R: Riva finance officer (orders + payments view)
+  assert.equal(await cnt(R, `select count(*) from orders where id = $1`, [rivaSale.order_id]), 1)
+  assert.equal(await cnt(R, `select count(*) from orders where id = $1`, [hoSale.order_id]), 1)
+  assert.equal(await cnt(R, `select count(*) from orders where channel = 'counter'`), Number((await db.query(`select count(*) n from orders where channel = 'counter'`)).rows[0].n))
+  await blockedWrite(as(R, `update orders set notes = 'x' where id = $1 returning id`, [hoSale.order_id]))
+  assert.equal(await cnt(R, `select coalesce(sum(qty), 0) from order_items where order_id = $1`, [rivaSale.order_id]), 2)
+  assert.equal(await cnt(R, `select count(*) from orders where channel = 'online' and property_id <> $1`, [RIVA]), 0) // shop orders unchanged
+  await blockedWrite(as(R, `update orders set notes = 'x' where id = $1 returning id`, [rivaSale.order_id]))
+  await rejects(as(R, `select set_staff_sale_buyer($1, $2)`, [rivaSale.order_id, GHIRI]))
+  await as(T, `select record_cash_payment($1, $2, null, null)`, [rivaSale.order_id, rivaSale.total])
+  assert.equal(await cnt(R, `select count(*) from payments where order_id = $1`, [rivaSale.order_id]), 1)
+  // the money is still Head Office's: Riva's figures do not include it
+  assert.equal(Number((await one(R, `select finance_summary($1::date,$2::date)`, ['2020-01-01', '2030-12-31'])).merchandise?.net_sales ?? 0), 0)
+})
+await step('stock taken from the stores records which property it is for, and stays Head Office\'s', async () => {
+  const v = (await db.query(`select v.id from product_variants v join products p on p.id = v.product_id
+    where v.is_active and p.status <> 'archived' and v.stock_qty - public._counter_in_hand(v.id) > 5 limit 1`)).rows[0]
+  const before = Number((await db.query(`select public._counter_in_hand($1) n`, [v.id])).rows[0].n)
+  assert.equal(Number(await one(T, `select take_from_stores($1, 3, 'for Riva staff', $2)`, [v.id, RIVA])), before + 3)
+  const row = (await db.query(`select property_id, for_property_id from counter_stock_issues where note = 'for Riva staff'`)).rows[0]
+  assert.equal(row.for_property_id, RIVA)
+  assert.equal(row.property_id, HO)
+  await as(T, `select take_from_stores($1, -1, 'back from Riva', null)`, [v.id])
+  assert.equal((await db.query(`select for_property_id from counter_stock_issues where note = 'back from Riva'`)).rows[0].for_property_id, HO)
+  await rejects(as(T, `select take_from_stores($1, 1, null, $2)`, [v.id, crypto.randomUUID()]), /Choose which property/)
+  await rejects(as(E, `select take_from_stores($1, 1, null, $2)`, [v.id, RIVA]))
+  // every property sees every batch (Head Office's own and other properties'), read only
+  await as(T, `select take_from_stores($1, 2, 'for Ghiri staff', $2)`, [v.id, GHIRI])
+  const seen = (await as(R, `select note, qty from counter_stock_issues order by created_at`)).map((r) => r.note)
+  assert.ok(seen.includes('for Riva staff') && seen.includes('for Ghiri staff') && seen.includes('back from Riva'))
+  await rejects(as(R, `select take_from_stores($1, 1, null, $2)`, [v.id, RIVA]))
+})
+const propImport = join(import.meta.dirname, '..', 'imports', 'umbrella_properties.sql')
+if (existsSync(propImport)) {
+  await step('the property umbrella sheets import as Head Office sales with their buyers\' properties, once', async () => {
+    if (!(await db.query(`select 1 from products where code = 'UGA-UMBRELLA'`)).rows.length) {
+      const cat = (await db.query(`select id from product_categories limit 1`)).rows[0].id
+      const p = (await db.query(`insert into products (code, name, slug, category_id, purchase_cost, public_price, status) values ('UGA-UMBRELLA','UGA Umbrella','uga-umbrella',$1,1271,2000,'active') returning id`, [cat])).rows[0].id
+      const vv = (await db.query(`insert into product_variants (product_id, sku) values ($1, 'UGA-UMB') returning id`, [p])).rows[0].id
+      await db.query(`select _move_stock($1, 'stock_in', 200, 0, 1271, null, 'test stock')`, [vv])
+    }
+    await db.exec(readFileSync(propImport, 'utf8'))
+    const rows = (await db.query(`select p.code, sum(i.qty)::int q, bool_and(o.property_id = $1) ho from orders o join order_items i on i.order_id = o.id
+      join properties p on p.id = o.buyer_property_id where o.legacy_ref ~ '^(JB|TB|UL|UV|GH|CH)-SHEET-' group by p.code order by p.code`, [HO])).rows
+    assert.deepEqual(Object.fromEntries(rows.map((r) => [r.code, r.q])), { BAY: 6, CHENA: 2, GHIRI: 1, HALL: 2, JB: 8, PRAVA: 18, RIVA: 6, ULA: 5 })
+    assert.ok(rows.every((r) => r.ho), 'every imported sale belongs to Head Office')
+    await rejects(db.exec(readFileSync(propImport, 'utf8')), /already been imported/)
+  })
+}
 
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`)
