@@ -721,6 +721,35 @@ await step('stock taken from the stores records which property it is for, and st
   assert.ok(seen.includes('for Riva staff') && seen.includes('for Ghiri staff') && seen.includes('back from Riva'))
   await rejects(as(R, `select take_from_stores($1, 1, null, $2)`, [v.id, RIVA]))
 })
+await step('a property sales person sells to their own staff from what Head Office sent; the money stays Head Office\'s', async () => {
+  const v = (await db.query(`select v.id from product_variants v join products p on p.id = v.product_id
+    where v.is_active and p.status <> 'archived' and v.stock_qty - v.reserved_qty > 1 and v.stock_qty - public._counter_in_hand(v.id) > 1 limit 1`)).rows[0]
+  assert.ok(v, 'a product with stock')
+  const seller = await one(T, `select admin_create_user('sales@ghiri.lk','Ghiri-pass-2026!','Ghiri Seller','ghirisales',null,$1,null,false,$2)`, [await roleId('sales_staff'), GHIRI])
+  // start with nothing at Ghiri: Ghiri gives back what it still has
+  const has = Number(await one(seller, `select coalesce(sum(in_hand), 0) from property_counter_stock($1) where variant_id = $2`, [GHIRI, v.id]))
+  if (has > 0) await as(T, `select take_from_stores($1, $2, 'Ghiri gives back', $3)`, [v.id, -has, GHIRI])
+  // asks for another property's buyer: the sale is still for the seller's own property, and Head Office's
+  const sale = await one(seller, `select create_staff_sale($1::jsonb)`, [JSON.stringify({ customer: { full_name: 'Ghiri Cook', email: 'cook@ghiri.lk' }, items: [{ variant_id: v.id, qty: 1 }], buyer_property_id: RIVA, paid: true })])
+  const o = (await db.query(`select property_id, buyer_property_id, payment_status from orders where id = $1`, [sale.order_id])).rows[0]
+  assert.deepEqual([o.property_id, o.buyer_property_id, o.payment_status], [HO, GHIRI, 'paid'])
+  assert.match(sale.receipt_no, /^HO-\d+$/)
+  // can only hand over what Head Office sent to Ghiri
+  await rejects(as(seller, `select update_order_status($1, 'delivered', 'Handed over')`, [sale.order_id]), /received from Head Office/)
+  await as(T, `select take_from_stores($1, 1, 'one more for Ghiri', $2)`, [v.id, GHIRI])
+  await as(seller, `select update_order_status($1, 'delivered', 'Handed over')`, [sale.order_id])
+  assert.equal(await one(T, `select status from orders where id = $1`, [sale.order_id]), 'delivered')
+  assert.equal(Number(await one(seller, `select in_hand from property_counter_stock($1) where variant_id = $2`, [GHIRI, v.id])), 0)
+  // cannot touch another property's staff sales, nor take stock from the Head Office store
+  const rivaSale = await one(T, `select create_staff_sale($1::jsonb)`, [JSON.stringify({ customer: { full_name: 'Riva Guard', email: 'guard@riva.lk' }, items: [{ variant_id: v.id, qty: 1 }], buyer_property_id: RIVA })])
+  await rejects(as(seller, `select record_cash_payment($1, $2, null, null)`, [rivaSale.order_id, rivaSale.total]), /another property/)
+  await rejects(as(seller, `select set_staff_sale_buyer($1, $2)`, [rivaSale.order_id, GHIRI]), /another property/)
+  await rejects(as(seller, `select set_staff_sale_buyer($1, $2)`, [sale.order_id, RIVA]), /own property/)
+  await rejects(as(seller, `select take_from_stores($1, 1, null, $2)`, [v.id, GHIRI]), /Head Office welfare project/)
+  await rejects(as(seller, `select create_counter_sale($1::jsonb)`, [JSON.stringify({ customer: { full_name: 'X Y', email: 'xy@test.lk' }, items: [{ variant_id: v.id, qty: 1 }] })]), /Head Office welfare project/)
+  // every staff sale is still filed under Head Office
+  assert.equal(Number((await db.query(`select count(*) from orders where channel = 'counter' and property_id <> $1`, [HO])).rows[0].count), 0)
+})
 const propImport = join(import.meta.dirname, '..', 'imports', 'umbrella_properties.sql')
 if (existsSync(propImport)) {
   await step('the property umbrella sheets import as Head Office sales with their buyers\' properties, once', async () => {
