@@ -23,7 +23,7 @@ export default function Members() {
   const [editing, setEditing] = useState<Member | 'new' | null>(null)
   const [importOpen, setImportOpen] = useState(false)
   const q = useQuery({ queryKey: ['members'], queryFn: async () => unwrap(await supabase.from('welfare_members').select('*').order('full_name')) as Member[] })
-  const departments = useMemo(() => [...new Set((q.data ?? []).map((m) => m.department).filter(Boolean))].sort() as string[], [q.data])
+  const departments = useMemo(() => [...new Set((q.data ?? []).filter((m) => !viewProperty || m.property_id === viewProperty).map((m) => m.department).filter(Boolean))].sort() as string[], [q.data, viewProperty])
   const rows = (q.data ?? []).filter((m) => (!viewProperty || m.property_id === viewProperty) && (!status || m.status === status) && (!dept || m.department === dept))
   const toggle = useAction((m: Member) => rpc('upsert_member', { p_id: m.id, p_data: { ...m, status: m.status === 'active' ? 'inactive' : 'active' } }),
     { success: 'Membership updated', invalidate: [['members']] })

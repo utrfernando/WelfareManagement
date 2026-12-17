@@ -96,7 +96,7 @@ export default function Users() {
         ]} />
       </div>) },
   ]
-  const counts = (t: string) => (users.data ?? []).filter((u) => {
+  const counts = (t: string) => (users.data ?? []).filter((u) => !viewProperty || u.property_id === viewProperty).filter((u) => {
     const lvl = u.system_roles?.level ?? 3
     return t === 'deactivated' ? u.status === 'inactive' : u.status !== 'inactive' && (t === 'admins' ? lvl <= 2 : t === 'committee' ? lvl > 2 && posOf(u).length > 0 : lvl > 2 && !posOf(u).length)
   }).length

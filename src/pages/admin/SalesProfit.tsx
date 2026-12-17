@@ -12,6 +12,7 @@ type Variant = { id: string; avg_cost: number; stock_qty: number; reserved_qty: 
 type Move = { variant_id: string; qty_change: number; unit_cost: number | null }
 
 export function SalesProfit() {
+  // Head Office welfare activity: always every staff sale, whatever property is chosen in the header
   const q = useQuery({
     queryKey: ['staff-sales-profit'],
     queryFn: async () => {

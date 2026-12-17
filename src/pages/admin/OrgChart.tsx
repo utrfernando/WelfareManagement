@@ -12,8 +12,11 @@ type Pos = { id: string; name: string; description: string | null; reports_to: s
 type Holder = { id: string; position_id: string; welfare_members: { full_name: string; avatar_url: string | null; email: string | null; contact_number: string | null; department: string | null } | null }
 
 export default function OrgChart() {
-  const { can, multiProperty } = useAuth()
-  const term = useQuery({ queryKey: ['active-term'], queryFn: async () => unwrap(await supabase.from('committee_terms').select('*').eq('status', 'active').maybeSingle()) })
+  const { can, multiProperty, viewProperty, property } = useAuth()
+  // each property has its own active term: show the chosen property's (or your own when "All properties" is selected)
+  const termProp = viewProperty ?? property?.id ?? null
+  const term = useQuery({ enabled: !!termProp, queryKey: ['active-term', termProp], queryFn: async () =>
+    unwrap(await supabase.from('committee_terms').select('*').eq('status', 'active').eq('property_id', termProp!).maybeSingle()) })
   const positions = useQuery({ queryKey: ['positions'], queryFn: async () => unwrap(await supabase.from('welfare_positions').select('*').order('sort_order')) as Pos[] })
   const holders = useQuery({ enabled: !!term.data, queryKey: ['assignments', term.data?.id], queryFn: async () =>
     unwrap(await supabase.from('committee_assignments').select('id, position_id, is_active, welfare_members(full_name, avatar_url, email, contact_number, department)').eq('term_id', term.data!.id).eq('is_active', true)) as unknown as Holder[] })

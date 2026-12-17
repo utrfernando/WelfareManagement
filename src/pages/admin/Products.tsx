@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { ImagePlus, Plus, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuth } from '@/lib/auth'
+import { HeadOfficeOnly, useNotHeadOffice } from '@/components/Property'
 import { publicUrl, supabase, unwrap, uploadFile } from '@/lib/supabase'
 import { useAction, useEventsList } from '@/lib/hooks'
 import { Badge, Button, Card, DataTable, Dialog, Field, Input, Notice, PageHeader, Select, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger, Textarea, type Column } from '@/components/ui'
@@ -17,7 +18,8 @@ export type Product = {
 
 export default function Products() {
   const { can } = useAuth()
-  const q = useQuery({ queryKey: ['products'], queryFn: async () =>
+  const elsewhere = useNotHeadOffice()  // merchandise is Head Office's
+  const q = useQuery({ queryKey: ['products'], enabled: !elsewhere, queryFn: async () =>
     unwrap(await supabase.from('products').select('*, product_categories(name), product_variants(stock_qty, reserved_qty), product_images(id, url, sort_order)').order('name')) as Product[] })
   const [editing, setEditing] = useState<Product | 'new' | null>(null)
   const cols: Column<Product>[] = [
@@ -32,6 +34,7 @@ export default function Products() {
       return <Badge tone={a <= p.low_stock_threshold ? 'red' : 'green'}>{a} in stock</Badge> } },
     { key: 's', header: 'Status', cell: (p) => <StatusBadge status={p.status} /> },
   ]
+  if (elsewhere) return <div><PageHeader title="Products" description="Merchandise catalogue. Stock levels change only through Inventory movements and orders." /><HeadOfficeOnly name={elsewhere} what="Merchandise products" /></div>
   return (
     <div>
       <PageHeader title="Products" description="Merchandise catalogue. Stock levels change only through Inventory movements and orders."

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Banknote, Download, ExternalLink, FileText, HandCoins, MoreHorizontal, Package, PackagePlus, Plus, Printer, Receipt, ShoppingBag, Wallet } from 'lucide-react'
+import { Banknote, Building2, Download,ExternalLink, FileText, HandCoins, MoreHorizontal, Package, PackagePlus, Plus, Printer, Receipt, ShoppingBag, Wallet } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuth } from '@/lib/auth'
 import { rpc, supabase, unwrap } from '@/lib/supabase'
@@ -12,9 +12,12 @@ import { Badge, Button, Card, CardHeader, Checkbox, DataTable, Dialog, Dropdown,
 import { errMsg, fmtDate, money } from '@/lib/utils'
 import { SalesProfit } from './SalesProfit'
 
-type Sale = DocOrder & { status: string; payment_status: string; legacy_ref: string | null; notes: string | null }
-type Tab = 'sales' | 'pending' | 'profit'
-const TAB_TITLES: Record<Tab, string> = { sales: 'All sales', pending: 'Pending payments by department', profit: 'Profit' }
+type Sale = DocOrder & { status: string; payment_status: string; legacy_ref: string | null; notes: string | null; buyer_property_id?: string | null }
+type Prop = { id: string; code: string; name: string; kind: string; sort_order: number }
+type Tab = 'sales' | 'property' | 'sent' | 'pending' | 'profit'
+const TAB_TITLES: Record<Tab, string> = { sales: 'All sales', property: 'By property', sent: 'Stock sent to properties', pending: 'Pending payments by department', profit: 'Profit' }
+type Batch = { id: string; for_property_id: string | null; qty: number; note: string | null; created_at: string }
+const SALE_COLS = `${DOC_ORDER_SELECT}, status, payment_status, legacy_ref, notes`
 type StockRow = { variant_id: string; taken: number; handed: number; in_hand: number; in_stores: number }
 type Variant = { id: string; sku: string; size: string | null; colour: string | null; stock_qty: number; reserved_qty: number; products: { name: string; public_price: number; status: string } }
 
@@ -23,8 +26,18 @@ const paid = (s: Sale) => s.payment_status === 'paid'
 const handed = (s: Sale) => s.status === 'delivered'
 const sheetNo = (s: Sale) => s.legacy_ref?.replace('HO-SHEET-', '#')
 
+/** Every active property (the buyer can be from any of them), plus a name lookup; no buyer recorded = Head Office. */
+function useBuyerProperties() {
+  const q = useQuery({ queryKey: ['all-properties'], staleTime: 10 * 60_000, queryFn: async () =>
+    unwrap(await supabase.from('properties').select('id, code, name, kind, sort_order').eq('is_active', true).order('sort_order')) as Prop[] })
+  const list = q.data ?? []
+  const ho = list.find((p) => p.kind === 'head_office')
+  const name = (id?: string | null) => list.find((p) => p.id === (id ?? ho?.id))?.name ?? 'Head Office'
+  return { list, ho, name }
+}
+
 export default function StaffSales() {
-  const { can } = useAuth()
+  const { can, properties, viewProperty } = useAuth()
   const nav = useNavigate()
   const org = useOrgName()
   const settings = useSettings()
@@ -32,12 +45,43 @@ export default function StaffSales() {
   const confirm = useConfirm()
   // cost prices are for people who look after money or stock, not every order clerk
   const seeProfit = can('reports', 'view') || can('financial_management', 'view') || can('inventory', 'view')
-  const sales = useQuery({ queryKey: ['staff-sales'], queryFn: async () =>
-    unwrap(await supabase.from('orders').select(`${DOC_ORDER_SELECT}, status, payment_status, legacy_ref, notes`).eq('channel', 'counter').neq('status', 'cancelled')
-      .order('created_at', { ascending: false }).limit(5000)) as unknown as Sale[] })
+  // Staff sales are a Head Office welfare activity: anyone may buy, the money is Head Office's,
+  // so this page always shows every staff sale and ignores the header property switcher.
+  // The buyer's property (migration 0025) only counts who bought; the sale and its money stay Head Office's.
+  // Until that update is run the column is missing, so fall back to the sales without it.
+  const sales = useQuery({ queryKey: ['staff-sales'], queryFn: async () => {
+    const list = (cols: string) => supabase.from('orders').select(cols).eq('channel', 'counter').neq('status', 'cancelled').order('created_at', { ascending: false }).limit(5000)
+    const r = await list(`${SALE_COLS}, buyer_property_id`)
+    if (r.error?.message.includes('buyer_property_id')) return { rows: unwrap(await list(SALE_COLS)) as unknown as Sale[], buyerReady: false }
+    return { rows: unwrap(r) as unknown as Sale[], buyerReady: true }
+  } })
+  const buyerReady = sales.data?.buyerReady ?? false
+  const props = useBuyerProperties()
+  // People at a property (not Head Office) only see the sales their own staff bought (migration 0026)
+  // and follow them up; Head Office records the sales, takes the cash and hands the items over.
+  const hoStaff = !props.ho || properties.some((p) => p.id === props.ho!.id)
+  // Head Office people can pick a property in the header to see just that property's staff, as they see it.
+  // Head Office (or all properties) shows the whole Head Office welfare project.
+  const focus = hoStaff && props.ho && viewProperty && viewProperty !== props.ho.id ? viewProperty : null
+  // Property staff see every staff sale too (0029: it's a Head Office project), read only.
+  const propView = !!focus
+  const myProps = focus ? (properties.find((p) => p.id === focus)?.name ?? props.list.find((p) => p.id === focus)?.name ?? '') : properties.map((p) => p.name).join(', ')
+  const people = (n: number) => `${n} ${n === 1 ? 'person' : 'people'}`
+  const [buyerEdit, setBuyerEdit] = useState<Sale | null>(null)
   const variants = useQuery({ queryKey: ['sale-variants'], queryFn: async () =>
     unwrap(await supabase.from('product_variants').select('id, sku, size, colour, stock_qty, reserved_qty, products!inner(name, public_price, status)').eq('is_active', true).neq('products.status', 'archived')) as unknown as Variant[] })
   const stock = useQuery({ queryKey: ['counter-stock'], queryFn: () => rpc<StockRow[]>('counter_stock') })
+  // Batches taken from the Head Office store, and which property each was given to (0027).
+  // A property sees the batches sent to it (0028). Missing column = 0027 not run yet.
+  const issues = useQuery({ queryKey: ['counter-stock-for'], queryFn: async () => {
+    const r = await supabase.from('counter_stock_issues').select('id, for_property_id, qty, note, created_at').order('created_at', { ascending: false }).limit(5000)
+    if (r.error?.message.includes('for_property_id')) return { rows: [] as Batch[], ready: false }
+    return { rows: unwrap(r) as Batch[], ready: true }
+  } })
+  // batches given to a property (not kept at Head Office); in a property view, only that property's
+  const myIds = focus ? [focus] : properties.map((p) => p.id)
+  const sent = (props.ho ? issues.data?.rows ?? [] : []).filter((r) => r.for_property_id && r.for_property_id !== props.ho?.id && (!propView || myIds.includes(r.for_property_id)))
+  const received = sent.reduce((n, r) => n + r.qty, 0)
   const [open, setOpen] = useState(false)
   const [takeOpen, setTakeOpen] = useState(false)
   const [tab, setTab] = useState<Tab>('sales')
@@ -48,11 +92,19 @@ export default function StaffSales() {
     window.print()
     document.title = old
   }
-  const [f, setF] = useState({ pay: '', handed: '', dept: '' })
-  const all = sales.data ?? []
+  const [f, setF] = useState({ pay: '', handed: '', dept: '', buyer: '' })
+  const all = useMemo(() => (sales.data?.rows ?? []).filter((s) => !focus || (s.buyer_property_id ?? props.ho?.id) === focus), [sales.data, focus, props.ho?.id])
+  const buyerOf = (s: Sale) => s.buyer_property_id ?? props.ho?.id ?? ''
   const depts = useMemo(() => [...new Set(all.map((s) => s.department).filter(Boolean) as string[])].sort(), [all])
-  const rows = all.filter((s) => (!f.pay || (f.pay === 'paid' ? paid(s) : !paid(s))) && (!f.handed || (f.handed === 'yes' ? handed(s) : !handed(s))) && (!f.dept || s.department === f.dept))
-  const inval = [['staff-sales'], ['sale-variants'], ['counter-stock'], ['staff-sales-profit'], ['orders'], ['dashboard-stats'], ['payments']]
+  const rows = all.filter((s) => (!f.pay || (f.pay === 'paid' ? paid(s) : !paid(s))) && (!f.handed || (f.handed === 'yes' ? handed(s) : !handed(s))) && (!f.dept || s.department === f.dept)
+    && (!f.buyer || buyerOf(s) === f.buyer))
+  const byProperty = useMemo(() => props.list.map((p) => {
+    const list = all.filter((s) => (s.buyer_property_id ?? props.ho?.id) === p.id)
+    const q = (l: Sale[]) => l.reduce((n, s) => n + qty(s), 0), a = (l: Sale[]) => l.reduce((n, s) => n + Number(s.total), 0)
+    return { p, sales: list.length, people: new Set(list.map((s) => s.customer_name.toLowerCase())).size, qty: q(list), amount: a(list),
+      paidQty: q(list.filter(paid)), collected: a(list.filter(paid)), dueQty: q(list.filter((s) => !paid(s))), due: a(list.filter((s) => !paid(s))), handed: q(list.filter(handed)) }
+  }).filter((r) => r.sales > 0), [all, props.list, props.ho?.id])
+  const inval = [['staff-sales'], ['all-properties'], ['counter-stock-for'],['sale-variants'], ['counter-stock'], ['staff-sales-profit'], ['orders'], ['dashboard-stats'], ['payments']]
 
   const t = useMemo(() => {
     const sum = (list: Sale[]) => ({ qty: list.reduce((n, s) => n + qty(s), 0), amount: list.reduce((n, s) => n + Number(s.total), 0), count: list.length })
@@ -87,20 +139,27 @@ export default function StaffSales() {
   }
 
   const cols: Column<Sale>[] = [
-    { key: 'n', header: 'Sale', sortValue: (s) => s.created_at, cell: (s) => <div><p className="font-semibold">{s.order_no}</p><p className="text-xs text-stone-500">{fmtDate(s.created_at)}{sheetNo(s) && ` · sheet ${sheetNo(s)}`}</p></div> },
-    { key: 'c', header: 'Employee', sortValue: (s) => s.customer_name.toLowerCase(), cell: (s) => <div><p className="font-medium">{s.customer_name}</p><p className="text-xs text-stone-500">{s.customer_email}</p></div> },
+    { key: 'n', header: 'Sale', hideOnMobile: true, sortValue: (s) => s.created_at, cell: (s) => <div><p className="whitespace-nowrap font-semibold">{s.order_no}</p><p className="text-xs text-stone-500">{fmtDate(s.created_at)}{sheetNo(s) && ` · sheet ${sheetNo(s)}`}</p></div> },
+    { key: 'c', header: 'Employee', sortValue: (s) => s.customer_name.toLowerCase(), cell: (s) => <div className="min-w-0">
+      <p className="font-medium">{s.customer_name}</p><p className="truncate text-xs text-stone-500">{s.customer_email}</p>
+      {/* on phones the sale number, payment and handover sit here instead of their own columns */}
+      <p className="mt-1 text-xs text-stone-500 md:hidden">{s.order_no} · {fmtDate(s.created_at)}</p>
+      <div className="mt-1 flex flex-wrap gap-1 md:hidden"><StatusBadge status={s.payment_status} />{handed(s) ? <Badge tone="green">Handed over</Badge> : <Badge>Not handed over</Badge>}</div>
+    </div> },
     { key: 'd', header: 'Department', hideOnMobile: true, sortValue: (s) => s.department ?? '', cell: (s) => s.department ?? <span className="text-stone-400">—</span> },
+    { key: 'b', header: 'Bought by', hideOnMobile: true, sortValue: (s) => props.name(s.buyer_property_id), cell: (s) => <Badge tone={buyerOf(s) === props.ho?.id ? undefined : 'blue'}>{props.name(s.buyer_property_id)}</Badge> },
     { key: 'q', header: 'Qty', className: 'text-center', sortValue: qty, cell: (s) => <span className="num font-semibold">{qty(s)}</span> },
-    { key: 'a', header: 'Amount', className: 'text-right', sortValue: (s) => Number(s.total), cell: (s) => <span className="num font-semibold">{money(s.total)}</span> },
-    { key: 'p', header: 'Payment', sortValue: (s) => s.payment_status, cell: (s) => <div className="flex flex-col items-start gap-0.5"><StatusBadge status={s.payment_status} />{verifiedPayment(s) && <span className="text-xs font-semibold text-brand-700">{verifiedPayment(s)!.receipt_no}</span>}</div> },
-    { key: 'h', header: 'Handed over', sortValue: (s) => (handed(s) ? 1 : 0), cell: (s) => handed(s) ? <Badge tone="green">Yes</Badge> : <Badge>No</Badge> },
+    { key: 'a', header: 'Amount', className: 'text-right', sortValue: (s) => Number(s.total), cell: (s) => <span className="num whitespace-nowrap font-semibold">{money(s.total)}</span> },
+    { key: 'p', header: 'Payment', hideOnMobile: true, sortValue: (s) => s.payment_status, cell: (s) => <div className="flex flex-col items-start gap-0.5"><StatusBadge status={s.payment_status} />{verifiedPayment(s) && <span className="text-xs font-semibold text-brand-700">{verifiedPayment(s)!.receipt_no}</span>}</div> },
+    { key: 'h', header: 'Handed over', hideOnMobile: true, sortValue: (s) => (handed(s) ? 1 : 0), cell: (s) => handed(s) ? <Badge tone="green">Yes</Badge> : <Badge>No</Badge> },
     { key: 'x', header: '', className: 'text-right', cell: (s) => (
       <div className="flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
-        {!paid(s) && can('payments', 'create') && <Button size="sm" variant="secondary" onClick={() => pay(s)} disabled={act.isPending}><Banknote />Paid</Button>}
-        {paid(s) && !handed(s) && can('orders', 'edit') && <Button size="sm" variant="secondary" onClick={() => handOver(s)} disabled={act.isPending}><HandCoins />Hand over</Button>}
+        {hoStaff && !paid(s) && can('payments', 'create') && <Button size="sm" variant="secondary" onClick={() => pay(s)} disabled={act.isPending}><Banknote />Paid</Button>}
+        {hoStaff && paid(s) && !handed(s) && can('orders', 'edit') && <Button size="sm" variant="secondary" onClick={() => handOver(s)} disabled={act.isPending}><HandCoins />Hand over</Button>}
         <Dropdown trigger={<Button size="icon" variant="ghost" className="size-8" aria-label="More actions"><MoreHorizontal /></Button>} items={[
           { label: <><Printer />Print receipt</>, onSelect: () => doc('receipt', undefined, s), hidden: !verifiedPayment(s) },
-          { label: <><FileText />{s.invoice_no ? `Reprint invoice ${s.invoice_no}` : 'Issue invoice'}</>, onSelect: () => doc('invoice', undefined, s) },
+          { label: <><FileText />{s.invoice_no ? `Reprint invoice ${s.invoice_no}` : 'Issue invoice'}</>, onSelect: () => doc('invoice', undefined, s), hidden: !hoStaff && !s.invoice_no },
+          { label: <><Building2 />Change buyer's property</>, onSelect: () => setBuyerEdit(s), hidden: !hoStaff || !buyerReady || !can('orders', 'edit') },
           'sep',
           { label: <><ExternalLink />Open order</>, onSelect: () => nav(`/admin/orders/${s.id}`) },
         ]} />
@@ -110,37 +169,62 @@ export default function StaffSales() {
   async function exportList() {
     try {
       const cols = [{ header: 'Sale', key: 'order_no' }, { header: 'Sheet #', key: 'sheet' }, { header: 'Date', key: 'date' }, { header: 'Employee', key: 'customer_name', width: 28 },
-        { header: 'Department', key: 'department', width: 22 }, { header: 'Email', key: 'customer_email', width: 30 }, { header: 'Qty', key: 'qty', width: 8 },
+        { header: 'Department', key: 'department', width: 22 }, { header: 'Bought by (property)', key: 'buyer', width: 22 }, { header: 'Email', key: 'customer_email', width: 30 }, { header: 'Qty', key: 'qty', width: 8 },
         { header: 'Amount (Rs)', key: 'total', money: true }, { header: 'Payment', key: 'payment' }, { header: 'Date paid', key: 'paid_on' }, { header: 'Receipt no', key: 'receipt' },
         { header: 'Handed over', key: 'handed' }, { header: 'Invoice', key: 'invoice_no' }, { header: 'Remarks', key: 'notes', width: 30 }]
-      const data = (list: Sale[]) => list.map((s) => { const p = verifiedPayment(s); return { ...s, sheet: sheetNo(s) ?? '', date: s.created_at.slice(0, 10), qty: qty(s),
+      const data = (list: Sale[]) => list.map((s) => { const p = verifiedPayment(s); return { ...s, sheet: sheetNo(s) ?? '', date: s.created_at.slice(0, 10), qty: qty(s), buyer: props.name(s.buyer_property_id),
         payment: paid(s) ? 'Paid' : 'Pending', paid_on: p ? (p.collected_at ?? p.verified_at ?? '').slice(0, 10) : '', receipt: p?.receipt_no ?? '', handed: handed(s) ? 'Yes' : 'No' } })
-      await exportExcel({ module: 'orders', title: 'Staff sales', summary: [['Total qty', t.all.qty], ['Paid qty', t.paid.qty], ['Collected (Rs)', t.paid.amount], ['Outstanding (Rs)', t.due.amount], ['Handed over', t.handed.qty], ['Taken from stores', hand.taken], ['In hand', hand.inHand], ['In stores', hand.stores]],
-        sections: [{ heading: 'Sales', columns: cols, rows: data(rows) }, { heading: 'Pending by Dept', columns: cols.filter((c) => !['receipt', 'paid_on', 'handed'].includes(c.key)), rows: data(all.filter((s) => !paid(s)).sort((a, b) => (a.department ?? '').localeCompare(b.department ?? '') || a.customer_name.localeCompare(b.customer_name))) }] })
+      const summary: [string, number][] = [['Total qty', t.all.qty], ['Paid qty', t.paid.qty], ['Collected (Rs)', t.paid.amount], ['Outstanding (Rs)', t.due.amount], ['Handed over', t.handed.qty]]
+      if (propView) summary.push(['Still to collect (qty)', t.due.qty], ['Still to hand over (qty)', waiting])
+      else summary.push(['Taken from stores', hand.taken], ['In hand', hand.inHand], ['In stores', hand.stores])
+      await exportExcel({ module: 'orders', title: !propView ? 'Staff sales' : `Staff sales - ${myProps}`, summary,
+        sections: [{ heading: 'Sales', columns: cols, rows: data(rows) },
+          { heading: 'By property (who bought; all money is Head Office welfare)', columns: [{ header: 'Property', key: 'property', width: 24 }, { header: 'Sales', key: 'sales', width: 8 }, { header: 'People', key: 'people', width: 8 },
+            { header: 'Qty', key: 'qty', width: 8 }, { header: 'Value (Rs)', key: 'amount', money: true }, { header: 'Paid qty', key: 'paidQty', width: 10 }, { header: 'Collected (Rs)', key: 'collected', money: true },
+            { header: 'Unpaid qty', key: 'dueQty', width: 10 }, { header: 'Outstanding (Rs)', key: 'due', money: true }, { header: 'Handed over', key: 'handed', width: 12 }],
+            rows: byProperty.map((r) => ({ ...r, property: r.p.name })) },
+{ heading: 'Pending by Dept', columns: cols.filter((c) => !['receipt', 'paid_on', 'handed'].includes(c.key)), rows: data(all.filter((s) => !paid(s)).sort((a, b) => (a.department ?? '').localeCompare(b.department ?? '') || a.customer_name.localeCompare(b.customer_name))) }] })
     } catch (e) { toast.error(errMsg(e)) }
   }
 
   return (
     <div>
       <PrintHeader org={org} title={TAB_TITLES[tab]} filters={tab === 'sales' ? [f.pay && (f.pay === 'paid' ? 'Paid only' : 'Pending only'), f.handed && (f.handed === 'yes' ? 'Handed over' : 'Not handed over'), f.dept].filter(Boolean) as string[] : []} />
-      <div className="print:hidden"><PageHeader title="Staff sales" description="Sales to employees at the office: record who bought what, take cash, issue receipts and invoices, and track handovers."
+      <div className="print:hidden"><PageHeader title="Staff sales" description={!propView ? (hoStaff ? 'Sales to employees at the office: record who bought what, take cash, issue receipts and invoices, and track handovers.'
+            : 'Umbrella sales to staff at every property: who bought, who has paid, and what has been sent and handed over.')
+          : `Umbrellas bought by ${myProps} staff: who ordered, who has paid, and how many are still to collect and hand over.`}
         actions={<>
           <Button variant="outline" onClick={printPage}><Printer />Print</Button>
           {can('orders', 'export') && <Button variant="outline" onClick={exportList}><Download />Export Excel</Button>}
-          {(can('orders', 'create') || can('inventory', 'edit')) && <Button variant="outline" onClick={() => setTakeOpen(true)}><PackagePlus />Take from stores</Button>}
-          {can('orders', 'create') && <Button onClick={() => setOpen(true)}><Plus />New sale</Button>}
+          {hoStaff && (can('orders', 'create') || can('inventory', 'edit')) && <Button variant="outline" onClick={() => setTakeOpen(true)}><PackagePlus />Take from stores</Button>}
+          {hoStaff && can('orders', 'create') && <Button onClick={() => setOpen(true)}><Plus />New sale</Button>}
         </>} /></div>
-      <div className="mb-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      {!hoStaff && <div className="mb-4 print:hidden"><Notice>Staff sales are a <b>Head Office welfare project</b>, so you can see every property's sales here. Head Office records the sales, receives the money, sends the umbrellas and hands them over; ask Head Office welfare to change anything.</Notice></div>}
+      {propView && <>
+        <div className="mb-4 print:hidden"><Notice>{hoStaff
+          ? <>Showing only the sales bought by <b>{myProps}</b> staff. The money is still Head Office welfare's. Choose Head Office in the header to see every staff sale.</>
+          : <>Staff sales are a <b>Head Office welfare project</b>. You see only the sales bought by {myProps} staff. Head Office records the sales, receives the money and hands the items over; ask Head Office welfare to change anything.</>}</Notice></div>
+        <div className="mb-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+          <StatCard label={hoStaff ? `Ordered by ${myProps} staff` : 'Ordered by our staff'} value={`${t.all.qty} items`} icon={ShoppingBag} hint={`${people(new Set(all.map((s) => s.customer_name.toLowerCase())).size)} · ${money(t.all.amount)}`} />
+          <StatCard label="Paid" value={`${t.paid.qty} items`} icon={Wallet} tone="gold" hint={`${money(t.paid.amount)} collected`} />
+          <StatCard label="Still to collect" value={`${t.due.qty} items`} icon={Receipt} tone="red" hint={`${money(t.due.amount)} from ${people(new Set(all.filter((s) => !paid(s)).map((s) => s.customer_name.toLowerCase())).size)}`} />
+          <StatCard label="Received from Head Office" value={`${received} items`} icon={PackagePlus} tone="blue"
+            hint={`${sent.length} ${sent.length === 1 ? 'batch' : 'batches'}${t.all.qty > received ? ` · ${t.all.qty - received} still to come` : ''}`} />
+          <StatCard label="Still to hand over" value={`${waiting} items`} icon={Package} hint={`${t.handed.qty} handed over so far`} />
+        </div>
+      </>}
+      {!propView && <div className="mb-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard label="Total sold" value={`${t.all.qty} items`} icon={ShoppingBag} hint={`${t.all.count} sales · ${money(t.all.amount)}`} />
         <StatCard label="Collected" value={money(t.paid.amount)} icon={Wallet} tone="gold" hint={`${t.paid.qty} items paid`} />
         <StatCard label="Outstanding" value={money(t.due.amount)} icon={Receipt} tone="red" hint={`${t.due.qty} items · ${t.due.count} people`} />
-        <StatCard label="In my hand" value={stock.error ? '—' : `${hand.inHand} items`} icon={Package} tone="blue"
-          hint={stock.error ? 'Needs the latest database update (RUN_THIS_UPDATE_2.sql)' : <>{hand.taken} taken from stores · {hand.handed} handed over · {hand.stores} in stores
+        <StatCard label={hoStaff ? 'In my hand' : 'With Head Office'} value={stock.error ? '—' : `${hand.inHand} items`} icon={Package} tone="blue"
+          hint={stock.error ? 'Needs the latest database update (RUN_THIS_UPDATE_2.sql)' : <>{hand.taken} taken from stores{received > 0 && ` (${received} sent to properties)`} · {hand.handed} handed over · {hand.stores} in stores
             {waiting > hand.inHand && <><br /><span className="font-semibold text-red-700">{waiting - hand.inHand} more needed for buyers waiting</span></>}</>} />
-      </div>
-      <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)}>
-        <TabsList className="print:hidden"><TabsTrigger value="sales">All sales</TabsTrigger><TabsTrigger value="pending">Pending by department</TabsTrigger>
-          {seeProfit && <TabsTrigger value="profit">Profit</TabsTrigger>}</TabsList>
+      </div>}
+      <Tabs value={propView && (tab === 'property' || tab === 'profit') ? 'sales' : tab} onValueChange={(v) => setTab(v as Tab)}>
+        <TabsList className="print:hidden"><TabsTrigger value="sales">{!propView ? 'All sales' : hoStaff ? 'Sales' : 'Our staff'}</TabsTrigger>{!propView && <TabsTrigger value="property">By property</TabsTrigger>}
+          {issues.data?.ready && <TabsTrigger value="sent">{propView ? 'Received from Head Office' : 'Sent to properties'}</TabsTrigger>}<TabsTrigger value="pending">Pending by department</TabsTrigger>
+          {!propView && hoStaff && seeProfit && <TabsTrigger value="profit">Profit</TabsTrigger>}</TabsList>
         <TabsContent value="sales">
           <Card className="print:hidden">
             <DataTable rows={rows} columns={cols} loading={sales.isLoading} error={sales.error} onRetry={() => sales.refetch()} rowKey={(s) => s.id} pageSize={50}
@@ -150,21 +234,137 @@ export default function StaffSales() {
                 <Select className="w-auto" value={f.pay} onChange={(e) => setF({ ...f, pay: e.target.value })} aria-label="Payment"><option value="">Paid & pending</option><option value="paid">Paid</option><option value="due">Pending</option></Select>
                 <Select className="w-auto" value={f.handed} onChange={(e) => setF({ ...f, handed: e.target.value })} aria-label="Handed over"><option value="">Any handover</option><option value="yes">Handed over</option><option value="no">Not handed over</option></Select>
                 <Select className="w-auto" value={f.dept} onChange={(e) => setF({ ...f, dept: e.target.value })} aria-label="Department"><option value="">All departments</option>{depts.map((d) => <option key={d}>{d}</option>)}</Select>
+                {!propView && buyerReady && <Select className="w-auto" value={f.buyer} onChange={(e) => setF({ ...f, buyer: e.target.value })} aria-label="Bought by"><option value="">Bought by any property</option>{byProperty.map((r) => <option key={r.p.id} value={r.p.id}>{r.p.name}</option>)}</Select>}
               </>} />
           </Card>
           <PrintSalesTable rows={rows} />
         </TabsContent>
-        {seeProfit && <TabsContent value="profit"><SalesProfit /></TabsContent>}
-        <TabsContent value="pending"><PendingByDept sales={all.filter((s) => !paid(s))} onPay={can('payments', 'create') ? pay : undefined} onInvoice={(s) => doc('invoice', undefined, s)} /></TabsContent>
+        {!propView && <TabsContent value="property">
+          <ByProperty rows={byProperty} total={t} ready={buyerReady} onPick={(id) => { setF({ pay: '', handed: '', dept: '', buyer: id }); setTab('sales') }} />
+        </TabsContent>}
+        {issues.data?.ready && <TabsContent value="sent">
+          <SentToProperties batches={sent} propView={propView} name={props.name}
+            summary={props.list.filter((p) => p.id !== props.ho?.id && (!propView || myIds.includes(p.id))).map((p) => {
+              const got = sent.filter((b) => b.for_property_id === p.id).reduce((n, b) => n + b.qty, 0)
+              const ordered = byProperty.find((r) => r.p.id === p.id)?.qty ?? 0
+              return { p, sent: got, ordered, handed: byProperty.find((r) => r.p.id === p.id)?.handed ?? 0 }
+            }).filter((r) => r.sent || r.ordered)} />
+        </TabsContent>}
+        {!propView && hoStaff && seeProfit && <TabsContent value="profit"><SalesProfit /></TabsContent>}
+        <TabsContent value="pending"><PendingByDept sales={all.filter((s) => !paid(s))} onPay={hoStaff && can('payments', 'create') ? pay : undefined}
+          onInvoice={hoStaff ? (s) => doc('invoice', undefined, s) : undefined} /></TabsContent>
       </Tabs>
-      {takeOpen && <TakeFromStoresDialog variants={variants.data ?? []} stock={stock.data ?? []} inval={inval} onClose={() => setTakeOpen(false)} />}
-      {open && <NewSaleDialog variants={variants.data ?? []} known={all} inHand={inHand} onClose={() => setOpen(false)} inval={inval}
+      {takeOpen && <TakeFromStoresDialog variants={variants.data ?? []} stock={stock.data ?? []} inval={inval} onClose={() => setTakeOpen(false)}
+        forReady={issues.data?.ready ?? false} props={props.list} defaultFor={focus ?? props.ho?.id ?? ''} hoId={props.ho?.id ?? ''} />}
+      {buyerEdit && <BuyerDialog sale={buyerEdit} props={props.list} current={buyerOf(buyerEdit)} inval={inval} onClose={() => setBuyerEdit(null)} />}
+      {open && <NewSaleDialog variants={variants.data ?? []} known={sales.data?.rows ?? []} inHand={inHand} onClose={() => setOpen(false)} inval={inval} buyerReady={buyerReady} props={props.list} hoId={props.ho?.id ?? ''}
+        defaultBuyer={focus ?? props.ho?.id ?? ''}
         onDone={(r) => { if (r.receipt_no) offerReceipt(r.receipt_no, r.order_id); else toast.success(`Sale ${r.order_no} saved`, { action: { label: 'Issue invoice', onClick: () => void doc('invoice', r.order_id) } }) }} />}
     </div>
   )
 }
 
-function PendingByDept({ sales, onPay, onInvoice }: { sales: Sale[]; onPay?: (s: Sale) => void; onInvoice: (s: Sale) => void }) {
+/** Batches Head Office took from its store and gave to a property, and how that compares with what the property's staff ordered. */
+function SentToProperties({ batches, summary, propView, name }: { batches: Batch[]; summary: { p: Prop; sent: number; ordered: number; handed: number }[]; propView: boolean; name: (id: string | null | undefined) => string }) {
+  const th = 'px-4 py-3 text-xs font-semibold text-stone-500'
+  const td = 'px-4 py-3'
+  return (
+    <div className="space-y-3">
+      <Notice>{propView
+        ? <>Umbrellas Head Office sent to this property for its staff. They are still Head Office welfare stock.</>
+        : <>Umbrellas are kept in the Head Office store. Each batch sent to a property is recorded here, and every property can see it. Send one with <b>Take from stores</b> and choose the property.</>}</Notice>
+      <Card className="overflow-x-auto">
+        <table className="w-full min-w-[560px] text-sm">
+          <thead className="border-b border-ink/[0.06] text-left"><tr>
+            <th className={th}>Property</th><th className={`${th} text-center`}>Ordered by staff</th><th className={`${th} text-center`}>{propView ? 'Received' : 'Sent'}</th>
+            <th className={`${th} text-center`}>Still to send</th><th className={`${th} text-center`}>Handed over to staff</th></tr></thead>
+          <tbody className="divide-y divide-ink/[0.06]">
+            {summary.map((r) => (
+              <tr key={r.p.id}>
+                <td className={`${td} font-semibold`}>{r.p.name}</td>
+                <td className={`${td} num text-center`}>{r.ordered}</td>
+                <td className={`${td} num text-center font-display text-lg font-extrabold`}>{r.sent}</td>
+                <td className={`${td} num text-center ${r.ordered > r.sent ? 'font-semibold text-red-700' : ''}`}>{Math.max(r.ordered - r.sent, 0)}</td>
+                <td className={`${td} num text-center`}>{r.handed}</td>
+              </tr>))}
+            {!summary.length && <tr><td className={`${td} text-stone-500`} colSpan={5}>Nothing ordered or sent yet.</td></tr>}
+          </tbody>
+        </table>
+      </Card>
+      <Card className="overflow-x-auto">
+        <CardHeader title={propView ? 'Batches received' : 'Batches sent'} description={`${batches.length} ${batches.length === 1 ? 'batch' : 'batches'}`} />
+        <table className="w-full min-w-[560px] text-sm">
+          <thead className="border-b border-ink/[0.06] text-left"><tr>
+            <th className={th}>Date</th>{!propView && <th className={th}>Sent to</th>}<th className={`${th} text-center`}>Qty</th><th className={th}>Note</th></tr></thead>
+          <tbody className="divide-y divide-ink/[0.06]">
+            {batches.map((b) => (
+              <tr key={b.id}>
+                <td className={td}>{fmtDate(b.created_at)}</td>
+                {!propView && <td className={`${td} font-semibold`}>{name(b.for_property_id)}</td>}
+                <td className={`${td} num text-center font-semibold ${b.qty < 0 ? 'text-red-700' : ''}`}>{b.qty < 0 ? `${b.qty} (returned)` : b.qty}</td>
+                <td className={`${td} text-stone-600`}>{b.note ?? '—'}</td>
+              </tr>))}
+            {!batches.length && <tr><td className={`${td} text-stone-500`} colSpan={4}>{propView ? 'Nothing received from Head Office yet.' : 'Nothing sent to a property yet.'}</td></tr>}
+          </tbody>
+        </table>
+      </Card>
+    </div>
+  )
+}
+
+type PropRow = { p: Prop; sales: number; people: number; qty: number; amount: number; paidQty: number; collected: number; dueQty: number; due: number; handed: number }
+
+/** How many each property's employees bought. Counting only: the money, cost and profit are all Head Office welfare's. */
+function ByProperty({ rows, total, ready, onPick }: { rows: PropRow[]; total: { all: { qty: number; amount: number }; paid: { qty: number; amount: number }; due: { qty: number; amount: number }; handed: { qty: number } }
+  ready: boolean; onPick: (propertyId: string) => void }) {
+  const th = 'px-4 py-3 text-xs font-semibold text-stone-500'
+  const td = 'px-4 py-3'
+  return (
+    <div className="space-y-3">
+      <Notice>Staff sales are a <b>Head Office welfare project</b>. Employees from every property buy, but all the money, costs and profit belong to Head Office welfare. This breakdown only shows who bought how many.</Notice>
+      {!ready && <Notice tone="warn">Run database update 0025 in Supabase to record each buyer's property. Until then every sale counts as Head Office.</Notice>}
+      <Card className="overflow-x-auto">
+        <table className="w-full min-w-[720px] text-sm">
+          <thead className="border-b border-ink/[0.06] text-left"><tr>
+            <th className={th}>Property</th><th className={`${th} text-center`}>People</th><th className={`${th} text-center`}>Qty bought</th><th className={`${th} text-right`}>Value</th>
+            <th className={`${th} text-center`}>Paid qty</th><th className={`${th} text-right`}>Collected</th><th className={`${th} text-right`}>Outstanding</th><th className={`${th} text-center`}>Handed over</th></tr></thead>
+          <tbody className="divide-y divide-ink/[0.06]">
+            {rows.map((r) => (
+              <tr key={r.p.id} className="cursor-pointer hover:bg-paper print:cursor-auto" onClick={() => onPick(r.p.id)}>
+                <td className={`${td} font-semibold`}>{r.p.name}</td>
+                <td className={`${td} num text-center`}>{r.people}</td>
+                <td className={`${td} num text-center font-display text-lg font-extrabold`}>{r.qty}</td>
+                <td className={`${td} num text-right`}>{money(r.amount)}</td>
+                <td className={`${td} num text-center`}>{r.paidQty}</td>
+                <td className={`${td} num text-right`}>{money(r.collected)}</td>
+                <td className={`${td} num text-right ${r.due ? 'font-semibold text-red-700' : ''}`}>{money(r.due)}<span className="block text-xs font-normal text-stone-500">{r.dueQty} items</span></td>
+                <td className={`${td} num text-center`}>{r.handed}</td>
+              </tr>))}
+          </tbody>
+          <tfoot className="border-t-2 border-ink/20 font-bold"><tr>
+            <td className={td}>All properties · Head Office welfare</td><td className={td} />
+            <td className={`${td} num text-center font-display text-lg`}>{total.all.qty}</td><td className={`${td} num text-right`}>{money(total.all.amount)}</td>
+            <td className={`${td} num text-center`}>{total.paid.qty}</td><td className={`${td} num text-right`}>{money(total.paid.amount)}</td>
+            <td className={`${td} num text-right`}>{money(total.due.amount)}</td><td className={`${td} num text-center`}>{total.handed.qty}</td></tr></tfoot>
+        </table>
+      </Card>
+      <p className="text-xs text-stone-500 print:hidden">Click a property to see its buyers.</p>
+    </div>
+  )
+}
+
+function BuyerDialog({ sale, props, current, inval, onClose }: { sale: Sale; props: Prop[]; current: string; inval: unknown[][]; onClose: () => void }) {
+  const [p, setP] = useState(current)
+  const save = useAction(() => rpc('set_staff_sale_buyer', { p_order: sale.id, p_property: p }), { success: 'Buyer\'s property updated', invalidate: inval, onDone: onClose })
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()} title="Buyer's property" description={`${sale.order_no} · ${sale.customer_name}. This only changes the breakdown; the money stays with Head Office welfare.`}
+      footer={<><Button variant="outline" onClick={onClose}>Cancel</Button><Button loading={save.isPending} disabled={p === current} onClick={() => save.mutate()}>Save</Button></>}>
+      <Field label="Bought by an employee of"><Select value={p} onChange={(e) => setP(e.target.value)}>{props.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</Select></Field>
+    </Dialog>
+  )
+}
+
+function PendingByDept({ sales, onPay, onInvoice }: { sales: Sale[]; onPay?: (s: Sale) => void; onInvoice?: (s: Sale) => void }) {
   const groups = useMemo(() => {
     const m = new Map<string, Sale[]>()
     for (const s of sales) { const k = s.department ?? 'No department'; m.set(k, [...(m.get(k) ?? []), s]) }
@@ -184,7 +384,7 @@ function PendingByDept({ sales, onPay, onInvoice }: { sales: Sale[]; onPay?: (s:
                 <span className="num w-8 text-center font-semibold">{qty(s)}</span>
                 <span className="num w-24 text-right">{money(s.total)}</span>
                 <span className="flex items-center gap-1.5 print:hidden">
-                  <Button size="sm" variant="ghost" onClick={() => onInvoice(s)} aria-label={`Invoice for ${s.customer_name}`}><FileText /></Button>
+                  {onInvoice && <Button size="sm" variant="ghost" onClick={() => onInvoice(s)} aria-label={`Invoice for ${s.customer_name}`}><FileText /></Button>}
                   {onPay && <Button size="sm" variant="secondary" onClick={() => onPay(s)}><Banknote />Paid</Button>}
                 </span>
               </li>))}
@@ -195,7 +395,13 @@ function PendingByDept({ sales, onPay, onInvoice }: { sales: Sale[]; onPay?: (s:
   )
 }
 
-function TakeFromStoresDialog({ variants, stock, inval, onClose }: { variants: Variant[]; stock: StockRow[]; inval: unknown[][]; onClose: () => void }) {
+function TakeFromStoresDialog({ variants, stock, inval, onClose, forReady, props, defaultFor, hoId }: { variants: Variant[]; stock: StockRow[]; inval: unknown[][]; onClose: () => void
+  forReady: boolean; props: Prop[]; defaultFor: string; hoId: string }) {
+  // starts on the property picked in the header (Head Office otherwise)
+  const [forProp, setForProp] = useState(defaultFor)
+  const target = forProp || defaultFor
+  const toProp = forReady && !!target && target !== hoId  // a batch given to a property, not kept at Head Office
+  const toName = props.find((x) => x.id === target)?.name ?? ''
   const [v, setV] = useState(variants.find((x) => stock.some((s) => s.variant_id === x.id))?.id ?? variants[0]?.id ?? '')
   const [n, setN] = useState(10)
   const [giveBack, setGiveBack] = useState(false)
@@ -205,12 +411,15 @@ function TakeFromStoresDialog({ variants, stock, inval, onClose }: { variants: V
   const hand = row?.in_hand ?? 0
   const stores = row?.in_stores ?? variant?.stock_qty ?? 0
   const max = giveBack ? hand : stores
-  const save = useAction(() => rpc<number>('take_from_stores', { p_variant: v, p_qty: giveBack ? -n : n, p_note: note }),
-    { invalidate: inval, onDone: (left) => { toast.success(`${giveBack ? 'Returned' : 'Taken'} ${n}. You now have ${left} in hand.`); onClose() } })
+  const save = useAction(() => rpc<number>('take_from_stores', { p_variant: v, p_qty: giveBack ? -n : n, p_note: note, ...(forReady ? { p_for_property: target } : {}) }),
+    { invalidate: inval, onDone: (left) => {
+      toast.success(toProp ? (giveBack ? `Recorded ${n} returned by ${toName}.` : `Sent ${n} to ${toName}. ${toName} can now see this batch.`)
+        : `${giveBack ? 'Returned' : 'Taken'} ${n}. You now have ${left} in hand.`); onClose() } })
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()} title={giveBack ? 'Return to stores' : 'Take from stores'}
-      description="Record items you collect from the stores to sell, or give back. Buyers can only be handed items you have in hand."
-      footer={<><Button variant="outline" onClick={onClose}>Cancel</Button><Button form="take-form" loading={save.isPending} disabled={!v || n < 1 || n > max}><PackagePlus />{giveBack ? 'Return' : 'Take'} {n}</Button></>}>
+    <Dialog open onOpenChange={(o) => !o && onClose()} title={giveBack ? (toProp ? `Returned by ${toName}` : 'Return to stores') : toProp ? `Send to ${toName}` : 'Take from stores'}
+      description={toProp ? `Record a batch leaving the Head Office store for ${toName} staff. ${toName} will see it under Received from Head Office.`
+        : 'Record items you collect from the stores to sell, or give back. Buyers can only be handed items you have in hand.'}
+      footer={<><Button variant="outline" onClick={onClose}>Cancel</Button><Button form="take-form" loading={save.isPending} disabled={!v || n < 1 || n > max}><PackagePlus />{giveBack ? 'Return' : toProp ? 'Send' : 'Take'} {n}</Button></>}>
       <form id="take-form" className="grid gap-4 sm:grid-cols-2" onSubmit={(e) => { e.preventDefault(); save.mutate() }}>
         <Field label="Item" required className="sm:col-span-2">
           <Select value={v} onChange={(e) => setV(e.target.value)} required>
@@ -221,16 +430,21 @@ function TakeFromStoresDialog({ variants, stock, inval, onClose }: { variants: V
           <div><p className="text-stone-500">In my hand</p><p className="num font-display text-2xl font-extrabold">{hand}</p></div>
           <div><p className="text-stone-500">In the stores</p><p className="num font-display text-2xl font-extrabold">{stores}</p></div>
         </div>
+        {forReady && <Field label="Sending to" hint="Choose a property to record the batch as given to it. The stock stays Head Office's." className="sm:col-span-2">
+          <Select value={target} onChange={(e) => setForProp(e.target.value)}>{props.map((x) => <option key={x.id} value={x.id}>{x.id === hoId ? 'Head Office (keep in my hand)' : x.name}</option>)}</Select>
+        </Field>}
         <Field label="Quantity" required hint={`Up to ${max}`}><Input type="number" min={1} max={Math.max(1, max)} value={n} onChange={(e) => setN(Math.max(1, Number(e.target.value) || 1))} required /></Field>
-        <Field label="Note"><Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Collected from main stores" /></Field>
-        <div className="sm:col-span-2"><Checkbox label="I'm giving items back to the stores" checked={giveBack} onChange={(e) => setGiveBack(e.target.checked)} /></div>
+        <Field label="Note"><Input value={note} onChange={(e) => setNote(e.target.value)} placeholder={toProp ? 'e.g. Sent with the driver, received by …' : 'e.g. Collected from main stores'} /></Field>
+        <div className="sm:col-span-2"><Checkbox label={toProp ? `${toName} is giving items back to the stores` : "I'm giving items back to the stores"} checked={giveBack} onChange={(e) => setGiveBack(e.target.checked)} /></div>
       </form>
     </Dialog>
   )
 }
 
-function NewSaleDialog({ variants, known, inHand, onClose, onDone, inval }: { variants: Variant[]; known: Sale[]; inHand: (variantId: string) => number; onClose: () => void; inval: unknown[][]
-  onDone: (r: { order_id: string; order_no: string; receipt_no: string | null }) => void }) {
+function NewSaleDialog({ variants, known, inHand, onClose, onDone, inval, buyerReady, props, hoId, defaultBuyer }: { variants: Variant[]; known: Sale[]; inHand: (variantId: string) => number; onClose: () => void; inval: unknown[][]
+  onDone: (r: { order_id: string; order_no: string; receipt_no: string | null }) => void; buyerReady: boolean; props: Prop[]; hoId: string; defaultBuyer: string }) {
+  // starts on the property picked in the header (Head Office otherwise)
+  const [buyer, setBuyer] = useState(defaultBuyer)
   const { can } = useAuth()
   const sellable = variants.filter((v) => v.products.status === 'active')
   const [v, setV] = useState(sellable[0]?.id ?? '')
@@ -245,12 +459,14 @@ function NewSaleDialog({ variants, known, inHand, onClose, onDone, inval }: { va
   const short = handing && n > hand
   const people = useMemo(() => { const m = new Map<string, Sale>(); for (const s of known) if (!m.has(s.customer_name.toLowerCase())) m.set(s.customer_name.toLowerCase(), s); return m }, [known])
   const depts = useMemo(() => [...new Set(known.map((s) => s.department).filter(Boolean) as string[])].sort(), [known])
-  const save = useAction(() => rpc<{ order_id: string; order_no: string; receipt_no: string | null }>('create_counter_sale', {
-    p: { customer: c, items: [{ variant_id: v, qty: n }], paid: paidNow, handed_over: paidNow && handNow } }), { invalidate: inval, onDone: (r) => { onDone(r); onClose() } })
+  const save = useAction(() => rpc<{ order_id: string; order_no: string; receipt_no: string | null }>(buyerReady ? 'create_staff_sale' : 'create_counter_sale', {
+    p: { customer: c, items: [{ variant_id: v, qty: n }], paid: paidNow, handed_over: paidNow && handNow, ...(buyerReady ? { buyer_property_id: buyer || hoId } : {}) } }),
+    { invalidate: inval, onDone: (r) => { onDone(r); onClose() } })
 
   function pickName(name: string) {
     const hit = people.get(name.trim().toLowerCase())
     setC((x) => ({ ...x, full_name: name, ...(hit && !x.email ? { email: hit.customer_email } : {}), ...(hit && !x.department ? { department: hit.department ?? '' } : {}) }))
+    if (hit?.buyer_property_id) setBuyer(hit.buyer_property_id)
   }
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()} title="New sale" description="Record a sale to an employee. Tick “Paid now” to take cash and issue the next office receipt."
@@ -274,6 +490,11 @@ function NewSaleDialog({ variants, known, inHand, onClose, onDone, inval }: { va
           <datalist id="sale-people">{[...people.values()].map((s) => <option key={s.id} value={s.customer_name} />)}</datalist>
         </Field>
         <Field label="Email" required><Input type="email" value={c.email} onChange={(e) => setC({ ...c, email: e.target.value })} required /></Field>
+        {buyerReady && (
+          <Field label="Bought by (property)" className="sm:col-span-2" hint="Only for the breakdown. The money always goes to Head Office welfare.">
+            <Select value={buyer || hoId} onChange={(e) => setBuyer(e.target.value)}>{props.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</Select>
+          </Field>
+        )}
         {n > avail && <div className="sm:col-span-2"><Notice tone="warn">Only {avail} unsold. Add stock under Inventory first.</Notice></div>}
         {n <= avail && short && <div className="sm:col-span-2"><Notice tone="warn">You have {hand} in hand. Untick “Handed over now”, or use “Take from stores” first.</Notice></div>}
         <div className="flex flex-col gap-2 rounded-2xl bg-paper p-4 sm:col-span-2">

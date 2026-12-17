@@ -14,12 +14,17 @@ type Pay = { id: string; payment_no: string; order_id: string; method: string; a
   verifier: { full_name: string } | null; collector: { full_name: string } | null }
 
 export default function Payments() {
-  const { can } = useAuth()
+  const { can, viewProperty } = useAuth()
   const confirm = useConfirm()
   const [tab, setTab] = useState('pending')
-  const q = useQuery({ queryKey: ['payments'], queryFn: async () => unwrap(await supabase.from('payments')
-    .select('*, orders(order_no, customer_name, total), verifier:users!payments_verified_by_fkey(full_name), collector:users!payments_collected_by_fkey(full_name)')
-    .order('created_at', { ascending: false }).limit(2000)) as unknown as Pay[] })
+  // payments belong to a property through their order
+  const q = useQuery({ queryKey: ['payments', viewProperty], queryFn: async () => {
+    let s = supabase.from('payments')
+      .select(`*, orders${viewProperty ? '!inner' : ''}(order_no, customer_name, total, property_id), verifier:users!payments_verified_by_fkey(full_name), collector:users!payments_collected_by_fkey(full_name)`)
+      .order('created_at', { ascending: false }).limit(2000)
+    if (viewProperty) s = s.eq('orders.property_id', viewProperty)
+    return unwrap(await s) as unknown as Pay[]
+  } })
   const decide = useAction((a: { id: string; d: string; r: string }) => rpc('verify_payment', { p_payment: a.id, p_decision: a.d, p_remarks: a.r || null }),
     { success: 'Payment updated', invalidate: [['payments'], ['orders'], ['dashboard-stats']] })
   const rows = (q.data ?? []).filter((p) => tab === 'pending' ? p.status === 'pending' : tab === 'all' ? true : p.status === tab)

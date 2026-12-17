@@ -14,9 +14,13 @@ type Order = { id: string; order_no: string; customer_name: string; customer_ema
 const STATUSES = ['pending', 'confirmed', 'processing', 'ready_for_collection', 'delivered', 'cancelled']
 
 export default function Orders() {
-  const { can } = useAuth()
+  const { can, viewProperty } = useAuth()
   const nav = useNavigate()
-  const q = useQuery({ queryKey: ['orders'], queryFn: async () => unwrap(await supabase.from('orders').select('*').order('created_at', { ascending: false }).limit(3000)) as Order[] })
+  const q = useQuery({ queryKey: ['orders', viewProperty], queryFn: async () => {
+    let s = supabase.from('orders').select('*').order('created_at', { ascending: false }).limit(3000)
+    if (viewProperty) s = s.eq('property_id', viewProperty)
+    return unwrap(await s) as Order[]
+  } })
   const [f, setF] = useState({ status: '', pay: '', from: '', to: '' })
   const rows = (q.data ?? []).filter((o) => (!f.status || o.status === f.status) && (!f.pay || o.payment_status === f.pay)
     && (!f.from || o.created_at.slice(0, 10) >= f.from) && (!f.to || o.created_at.slice(0, 10) <= f.to))

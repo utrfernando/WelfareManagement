@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { supabase, unwrap } from '@/lib/supabase'
+import { useAuth } from '@/lib/auth'
 import { Badge, Card, DataTable, Dialog, Input, PageHeader, Select, type Column } from '@/components/ui'
 import { fmtDateTime, titleCase } from '@/lib/utils'
 
@@ -8,8 +9,15 @@ type Log = { id: number; action: string; entity_type: string | null; entity_id: 
 
 export default function AuditLog() {
   const [f, setF] = useState({ entity: '', from: '', to: '' })
-  const q = useQuery({ queryKey: ['audit', f], queryFn: async () => {
+  const { viewProperty } = useAuth()
+  const q = useQuery({ queryKey: ['audit', f, viewProperty], queryFn: async () => {
     let qb = supabase.from('audit_logs').select('*').order('created_at', { ascending: false }).limit(1000)
+    // a property is selected in the header: only what that property's people did
+    if (viewProperty) {
+      const people = (unwrap(await supabase.from('users').select('id').eq('property_id', viewProperty)) as { id: string }[]).map((u) => u.id)
+      if (!people.length) return [] as Log[]
+      qb = qb.in('user_id', people)
+    }
     if (f.entity) qb = qb.eq('entity_type', f.entity)
     if (f.from) qb = qb.gte('created_at', f.from)
     if (f.to) qb = qb.lte('created_at', f.to + 'T23:59:59')

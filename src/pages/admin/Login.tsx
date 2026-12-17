@@ -68,7 +68,7 @@ export default function Login() {
       if (email) await supabase.auth.resetPasswordForEmail(email, { redirectTo: `${location.origin}/admin/reset-password` })
       toast.success('If the account exists, a reset link has been emailed.')
       setMode('login')
-    } finally { setBusy(false) }
+    } catch (err) { toast.error(errMsg(err)) } finally { setBusy(false) }
   }
 
   return (

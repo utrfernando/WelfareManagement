@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Download, PackagePlus, SlidersHorizontal } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuth } from '@/lib/auth'
+import { HeadOfficeOnly, useNotHeadOffice } from '@/components/Property'
 import { rpc, supabase, unwrap } from '@/lib/supabase'
 import { useAction } from '@/lib/hooks'
 import { exportExcel, exportPdf } from '@/lib/export'
@@ -16,8 +17,9 @@ type Move = { id: number; movement_type: string; qty_change: number; reserved_ch
 
 export default function Inventory() {
   const { can } = useAuth()
-  const vq = useQuery({ queryKey: ['inventory'], queryFn: async () => unwrap(await supabase.from('product_variants').select('*, products(id, name, code, low_stock_threshold, status)').order('sku')) as unknown as Variant[] })
-  const mq = useQuery({ queryKey: ['movements'], queryFn: async () => unwrap(await supabase.from('inventory_movements')
+  const elsewhere = useNotHeadOffice()  // stock is Head Office's
+  const vq = useQuery({ queryKey: ['inventory'], enabled: !elsewhere, queryFn: async () => unwrap(await supabase.from('product_variants').select('*, products(id, name, code, low_stock_threshold, status)').order('sku')) as unknown as Variant[] })
+  const mq = useQuery({ queryKey: ['movements'], enabled: !elsewhere, queryFn: async () => unwrap(await supabase.from('inventory_movements')
     .select('*, product_variants(sku, products(name)), users(full_name), orders(order_no)').order('created_at', { ascending: false }).limit(1000)) as unknown as Move[] })
   const [lowOnly, setLowOnly] = useState(false)
   const [act, setAct] = useState<{ v: Variant; type: 'stock_in' | 'adjustment' } | null>(null)
@@ -59,6 +61,7 @@ export default function Inventory() {
       if (kind === 'pdf') await exportPdf({ ...opts, landscape: true }); else await exportExcel(opts)
     } catch (e) { toast.error(errMsg(e)) }
   }
+  if (elsewhere) return <div><PageHeader title="Inventory" description="Variant-level stock. Available = on hand − reserved for open orders." /><HeadOfficeOnly name={elsewhere} what="Merchandise stock and its movements" /></div>
   return (
     <div>
       <PageHeader title="Inventory" description="Variant-level stock. Available = on hand − reserved for open orders."
