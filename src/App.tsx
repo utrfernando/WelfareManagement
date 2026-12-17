@@ -3,7 +3,6 @@ import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { ShieldOff } from 'lucide-react'
 import { useAuth } from '@/lib/auth'
 import { Button, EmptyState, Spinner } from '@/components/ui'
-import AdminLayout from '@/layouts/AdminLayout'
 import PublicLayout from '@/layouts/PublicLayout'
 import type { Action, Module } from '@/lib/permissions'
 
@@ -31,8 +30,9 @@ const Checkout = L(() => import('@/pages/public/Checkout'))
 const OrderStatus = L(() => import('@/pages/public/OrderStatus'))
 const Account = L(() => import('@/pages/public/Account'))
 const Contact = L(() => import('@/pages/public/Contact'))
-// Admin
-const Login = L(() => import('@/pages/admin/Login'))
+// Admin (its frame too, so public visitors never download it)
+const AdminLayout = L(() => import('@/layouts/AdminLayout'))
+const Login =L(() => import('@/pages/admin/Login'))
 const ResetPassword = L(() => import('@/pages/admin/ResetPassword'))
 const Dashboard = L(() => import('@/pages/admin/Dashboard'))
 const Members = L(() => import('@/pages/admin/Members'))
