@@ -11,6 +11,7 @@ import { EVENT_PERMISSIONS } from '@/lib/permissions'
 import { Badge, Button, Card, CardBody, CardHeader, DataTable, Dialog, Dropdown, EmptyState, Field, Input, LoadingBlock, PageHeader, Select, StatCard, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger, type Column } from '@/components/ui'
 import { SimpleCrud } from '@/components/SimpleCrud'
 import { EventPhotos, EventSignups } from '@/components/EventPublic'
+import { WatermarkDesigner } from '@/components/WatermarkDesigner'
 import { isCompanyFunds, TransactionDetail, TransactionDialog, txnColumns, useTransactions, type Txn } from '@/components/finance'
 import { GroupedBars } from '@/components/charts'
 import { errMsg, fmtDate, fmtDateTime, fmtTimeRange, money, titleCase } from '@/lib/utils'
@@ -55,6 +56,7 @@ export default function EventDetail() {
           {sponsorsVisible && <TabsTrigger value="sponsors">Sponsors</TabsTrigger>}
           <TabsTrigger value="signups">Sign-ups</TabsTrigger>
           <TabsTrigger value="photos">Photos</TabsTrigger>
+          <TabsTrigger value="watermark">Watermark</TabsTrigger>
           <TabsTrigger value="participants">Participants</TabsTrigger>
           {competitive && <TabsTrigger value="teams">{ev.kind === 'sports' ? 'Teams & houses' : 'Teams'}</TabsTrigger>}
           <TabsTrigger value="games">{gameWord}</TabsTrigger>
@@ -84,6 +86,7 @@ export default function EventDetail() {
         </TabsContent>
         <TabsContent value="signups"><EventSignups ev={ev} canManage={c('manage')} /></TabsContent>
         <TabsContent value="photos"><EventPhotos ev={ev} canManage={c('manage')} /></TabsContent>
+        <TabsContent value="watermark"><WatermarkDesigner key={ev.id} ev={ev} canManage={c('manage')} /></TabsContent>
         <TabsContent value="participants">
           <SimpleCrud table="participants" title="Participant" filter={{ event_id: ev.id }} canEdit={c('manage_participants')} order="full_name"
             search={(r) => `${r.full_name} ${r.email ?? ''} ${r.contact_number ?? ''}`}

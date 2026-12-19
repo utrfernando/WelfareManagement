@@ -4,7 +4,8 @@ import { useQuery } from '@tanstack/react-query'
 import { CalendarDays, Copy, MapPin, Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuth } from '@/lib/auth'
-import { publicUrl, rpc, supabase, unwrap, uploadFile } from '@/lib/supabase'
+import { rpc, supabase, unwrap } from '@/lib/supabase'
+import { resolveDesign, uploadBanner, type WatermarkDesign } from '@/lib/watermark'
 import { useAction, useStaffList } from '@/lib/hooks'
 import { Badge, Button, Card, Checkbox, Dialog, EmptyState, Field, Input, LoadingBlock, PageHeader, Select, StatusBadge, Textarea } from '@/components/ui'
 import { errMsg, fmtDate, fmtTimeRange, money } from '@/lib/utils'
@@ -17,6 +18,7 @@ export type EventRow = {
   event_categories?: { name: string } | null
   property_id?: string
   rsvp_open?: boolean
+  watermark?: Partial<WatermarkDesign> | null
 }
 const KIND_LABEL: Record<string, string> = { awurudu: 'Awurudu Uthsawaya', sports: 'UGA Battle', general: 'Welfare event' }
 
@@ -91,11 +93,15 @@ export function EventDialog({ ev, onClose, defaultKind }: { ev?: EventRow; onClo
   const cats = useQuery({ queryKey: ['event-cats'], queryFn: async () => unwrap(await supabase.from('event_categories').select('*').eq('is_active', true).order('name')) })
   const staff = useStaffList()
   const [banner, setBanner] = useState(ev?.banner_url ?? '')
+  const [bannerOriginal, setBannerOriginal] = useState<string | null>(null)
+  const [bannerBusy, setBannerBusy] = useState(false)
   const allowedCats = (cats.data ?? []).filter((c) => ev || canAny(['events', 'create'], [c.kind === 'awurudu' ? 'awurudu' : c.kind === 'sports' ? 'uga_battle' : 'events', 'create']))
   const save = useAction(async (f: Record<string, string>) => {
     const row = { name: f.name!.trim(), category_id: f.category_id, description: f.description || null, banner_url: banner || null, start_date: f.start_date, end_date: f.end_date, start_time: f.start_time || null, end_time: f.end_time || null,
       venue: f.venue || null, coordinator_id: f.coordinator_id || null, status: f.status, is_public: f.is_public === 'on', is_featured: f.is_featured === 'on', rsvp_open: f.rsvp_open === 'on',
-      ...(propertyId ? { property_id: propertyId } : {}) }
+      ...(propertyId ? { property_id: propertyId } : {}),
+      // the new banner's clean original, so a changed watermark design can be re-applied to it
+      ...(bannerOriginal ? { watermark: { ...(ev?.watermark ?? {}), banner_original: bannerOriginal } } : {}) }
     if (ev) {
       unwrap(await supabase.from('events').update(row).eq('id', ev.id).select('id').single())
       if (Number(f.allocated_budget) !== Number(ev.allocated_budget) || Number(f.expected_income) !== Number(ev.expected_income))
@@ -106,14 +112,20 @@ export function EventDialog({ ev, onClose, defaultKind }: { ev?: EventRow; onClo
     return r.id as string
   }, { success: ev ? 'Event updated' : 'Event created', invalidate: [['events'], ['event', ev?.id], ['events-list']], onDone: (id) => { onClose(); if (!ev) nav(`/admin/events/${id}`) } })
 
+  // The name as typed in the form right now (the banner can be added before the event is saved).
+  const eventNameNow = () => ((document.getElementById('event-form') as HTMLFormElement | null)?.elements.namedItem('name') as HTMLInputElement | null)?.value || ev?.name
   async function onBanner(file?: File) {
     if (!file) return
-    try { setBanner(publicUrl('event-banners', await uploadFile('event-banners', 'banners', file))) } catch (e) { toast.error(errMsg(e)) }
+    setBannerBusy(true)
+    try {
+      const up = await uploadBanner(file, resolveDesign(ev?.watermark, eventNameNow() ?? ''))
+      setBanner(up.url); setBannerOriginal(up.original)
+    } catch (e) { toast.error(errMsg(e)) } finally { setBannerBusy(false) }
   }
   const defaultCat = ev?.category_id ?? allowedCats.find((c) => c.kind === defaultKind)?.id
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()} title={ev ? `Edit ${ev.name}` : 'New event'} wide
-      footer={<><Button variant="outline" onClick={onClose}>Cancel</Button><Button form="event-form" loading={save.isPending}>Save</Button></>}>
+      footer={<><Button variant="outline" onClick={onClose}>Cancel</Button><Button form="event-form" loading={save.isPending} disabled={bannerBusy}>Save</Button></>}>
       <form id="event-form" className="grid gap-4 sm:grid-cols-2" onSubmit={(e) => {
         e.preventDefault(); const f = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>
         if (f.end_date! < f.start_date!) return toast.error('End date must be on or after the start date')
@@ -137,8 +149,8 @@ export function EventDialog({ ev, onClose, defaultKind }: { ev?: EventRow; onClo
         <Field label="Allocated budget (Rs.)"><Input type="number" name="allocated_budget" min={0} step="0.01" defaultValue={ev?.allocated_budget ?? 0} disabled={!!ev && !can('financial_management', 'edit') && !canAny(['events', 'edit'])} /></Field>
         <Field label="Expected income (Rs.)"><Input type="number" name="expected_income" min={0} step="0.01" defaultValue={ev?.expected_income ?? 0} /></Field>
         <Field label="Description" className="sm:col-span-2"><Textarea name="description" defaultValue={ev?.description ?? ''} rows={3} /></Field>
-        <Field label="Event banner" hint="JPG/PNG/WebP up to 5 MB" className="sm:col-span-2">
-          <div className="flex items-center gap-3">{banner && <img src={banner} alt="" className="h-14 w-24 rounded object-cover" />}<Input type="file" accept="image/*" onChange={(e) => onBanner(e.target.files?.[0])} /></div>
+        <Field label="Event banner" hint={bannerBusy ? 'Adding the watermark…' : 'JPG/PNG/WebP up to 25 MB. It gets this event\'s watermark.'} className="sm:col-span-2">
+          <div className="flex items-center gap-3">{banner && <img src={banner} alt="" className="h-14 w-24 rounded object-cover" />}<Input type="file" accept="image/jpeg,image/png,image/webp" disabled={bannerBusy} onChange={(e) => onBanner(e.target.files?.[0])} /></div>
         </Field>
         <div className="flex flex-wrap gap-x-6 gap-y-2 sm:col-span-2">
           <Checkbox name="is_public" label="Show on public website" defaultChecked={ev?.is_public} />
