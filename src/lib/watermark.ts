@@ -352,6 +352,35 @@ export async function uploadBanner(file: File, design: WatermarkDesign) {
 
 const pathOf = (url: string) => decodeURIComponent(url.split(`/object/public/${BUCKET}/`)[1]?.split('?')[0] ?? '')
 
+/**
+ * Deletes files from the photo bucket. Best effort: a file that cannot be deleted
+ * (no permission yet, already gone) is left alone and never blocks the caller.
+ */
+export async function removeFiles(paths: (string | null | undefined)[]) {
+  const list = [...new Set(paths.filter((p): p is string => !!p))]
+  for (let i = 0; i < list.length; i += 100) await supabase.storage.from(BUCKET).remove(list.slice(i, i + 100)).catch(() => undefined)
+}
+
+/** The storage paths behind a shown image URL that are safe to delete (only our own watermarked copies). */
+export const shownPath = (url: string | null | undefined) => (url && isWatermarked(url) ? pathOf(url) : null)
+
+/** Deletes the watermarked copies in an event's gallery folder that no photo uses any more. */
+async function sweepGallery(eventId: string) {
+  const dir = `gallery/${eventId}/${WATERMARK_FOLDER}`
+  const used = new Set(((await supabase.from('event_photos').select('url').eq('event_id', eventId)).data ?? []).map((p) => pathOf(p.url as string)))
+  const stale: string[] = []
+  for (let offset = 0; ; offset += 1000) {
+    const { data, error } = await supabase.storage.from(BUCKET).list(dir, { limit: 1000, offset })
+    if (error || !data?.length) break
+    // Skip anything from the last 15 minutes: a photo being uploaded right now has its file before its row.
+    const recent = Date.now() - 15 * 60 * 1000
+    for (const f of data) if (f.id && !used.has(`${dir}/${f.name}`) && Date.parse(f.created_at ?? '') < recent) stale.push(`${dir}/${f.name}`)
+    if (data.length < 1000) break
+  }
+  await removeFiles(stale)
+  return stale.length
+}
+
 /** Finds the clean original of a shown image: its recorded path, or the older layout (same name, one folder up). */
 export async function findOriginal(url: string, known?: string): Promise<{ path: string; blob: Blob }> {
   const tryPath = async (p: string) => { const r = await fetch(publicUrl(BUCKET, p), { cache: 'no-store' }); return r.ok ? { path: p, blob: await r.blob() } : null }
@@ -378,15 +407,20 @@ export async function reapplyWatermark(ev: { id: string; banner_url: string | nu
       const r = await supabase.from('event_photos').update({ url: publicUrl(BUCKET, shown) }).eq('id', p.id).select('id')
       if (r.error || !r.data?.length) throw new Error(r.error?.message ?? 'Not saved')
       if (!originals.has(p.id)) await supabase.from('event_photo_originals').upsert({ photo_id: p.id, event_id: ev.id, path: o.path })
+      const old = shownPath(p.url as string)
+      if (old && old !== o.path) await removeFiles([old]) // the copy this one replaces
     } catch (e) { failed.push(e instanceof Error ? e.message : String(e)) }
     onProgress(++done, total)
   }
+  if (!failed.length) await sweepGallery(ev.id).catch(() => 0) // copies left over from earlier runs
   if (ev.banner_url) {
     try {
       const o = await findOriginal(ev.banner_url, design.banner_original)
       const shown = await put(`banners/${WATERMARK_FOLDER}/${stamp()}.jpg`, await watermark(o.blob, o.path, design))
       const r = await supabase.from('events').update({ banner_url: publicUrl(BUCKET, shown), watermark: { ...design, banner_original: o.path } }).eq('id', ev.id).select('id')
       if (r.error || !r.data?.length) throw new Error(r.error?.message ?? 'Not saved')
+      const old = shownPath(ev.banner_url)
+      if (old && old !== o.path) await removeFiles([old])
     } catch (e) { failed.push(`Banner: ${e instanceof Error ? e.message : String(e)}`) }
     onProgress(++done, total)
   }
