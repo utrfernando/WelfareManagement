@@ -1,0 +1,234 @@
+/**
+ * Event photo watermarks. Each event has its own design (events.watermark),
+ * burned into every gallery photo and banner before upload, so the mark stays
+ * on any copy someone downloads. The clean original is kept (privately listed
+ * in event_photo_originals) so a changed design can be re-applied.
+ */
+import { publicUrl, supabase } from '@/lib/supabase'
+
+const MAX_SIDE = 2560
+const LOTUS = 'M20 8.5c3.2 3.3 4.8 6.8 4.8 10.6 0 3.4-1.6 6.2-4.8 8.3-3.2-2.1-4.8-4.9-4.8-8.3 0-3.8 1.6-7.3 4.8-10.6Z'
+const LEAVES = 'M8.8 18.2c4 .2 7.2 1.7 9.3 4.5 1.1 1.5 1.7 3.1 1.8 4.9-3.6.4-6.7-.6-8.9-3-1.5-1.7-2.1-3.8-2.2-6.4Zm22.4 0c-.1 2.6-.7 4.7-2.2 6.4-2.2 2.4-5.3 3.4-8.9 3 .1-1.8.7-3.4 1.8-4.9 2.1-2.8 5.3-4.3 9.3-4.5Z'
+
+export const WATERMARK_FOLDER = 'wm'
+export const ORIGINALS_FOLDER = 'orig'
+export const isWatermarked = (url: string) => url.includes(`/${WATERMARK_FOLDER}/`)
+export const DEFAULT_ORGANIZER = 'Organized by Uga Resorts Information Technology Department'
+
+export type WatermarkDesign = {
+  enabled: boolean
+  title: string
+  line: string
+  font: 'times' | 'archivo' | 'georgia'
+  color: 'gold' | 'white'
+  background: 'dark' | 'light' | 'none'
+  position: 'br' | 'bl' | 'bc' | 'tr' | 'tl'
+  size: 's' | 'm' | 'l'
+  logo: boolean
+  /** Optional picture used as the title instead of typed text (e.g. lettering cut from the event poster). */
+  title_image?: string | null
+  /** Storage path of the banner's clean original (event-banners bucket). */
+  banner_original?: string
+}
+
+export const FONTS: Record<WatermarkDesign['font'], { label: string; family: string; weight: number }> = {
+  times: { label: 'Times New Roman (as in the event poster)', family: '"Times New Roman", Times, "Noto Serif", "Noto Serif Sinhala", serif', weight: 400 },
+  georgia: { label: 'Georgia (serif)', family: 'Georgia, "Times New Roman", "Noto Serif Sinhala", serif', weight: 400 },
+  archivo: { label: 'Archivo (UGA Arena)', family: '"Archivo Variable", Archivo, "Segoe UI", "Noto Sans Sinhala", sans-serif', weight: 700 },
+}
+const GOLD = '#e8c46b' // the gold of the event poster text
+
+/** The event's saved design, with defaults for anything not set. */
+export function resolveDesign(raw: Partial<WatermarkDesign> | null | undefined, eventName: string): WatermarkDesign {
+  return {
+    enabled: raw?.enabled ?? true,
+    title: raw?.title?.trim() || eventName,
+    line: raw?.line ?? DEFAULT_ORGANIZER,
+    font: raw?.font ?? 'times',
+    color: raw?.color ?? 'gold',
+    background: raw?.background ?? 'dark',
+    position: raw?.position ?? 'br',
+    size: raw?.size ?? 'm',
+    logo: raw?.logo ?? true,
+    title_image: raw?.title_image ?? null,
+    banner_original: raw?.banner_original,
+  }
+}
+
+const titleImages = new Map<string, Promise<ImageBitmap>>()
+/** Loads (once) the design's title picture, if it has one. */
+export async function loadTitleImage(d: WatermarkDesign): Promise<ImageBitmap | null> {
+  if (!d.title_image) return null
+  if (!titleImages.has(d.title_image)) titleImages.set(d.title_image, fetch(d.title_image).then((r) => { if (!r.ok) throw new Error('Title picture not found'); return r.blob() }).then((b) => createImageBitmap(b)))
+  try { return await titleImages.get(d.title_image)! } catch (e) { titleImages.delete(d.title_image); throw e }
+}
+
+/** Draws the design onto a canvas already holding the photo. titleImg replaces the typed title when given. */
+export function drawWatermark(ctx: CanvasRenderingContext2D, w: number, h: number, d: WatermarkDesign, titleImg?: ImageBitmap | null) {
+  if (!d.enabled) return
+  const f = FONTS[d.font]
+  const unit = Math.max(20, Math.min(w, h) * { s: 0.04, m: 0.055, l: 0.075 }[d.size]) // logo diameter
+  const pad = unit * 0.34
+  const margin = unit * 0.45
+  let titleSize = unit * 0.46
+  let lineSize = unit * 0.31
+  let imgH = unit * 1.5 // height of a title picture
+  const logoW = d.logo ? unit + pad * 0.9 : 0
+  const imgW = () => (titleImg ? (titleImg.width / titleImg.height) * imgH : 0)
+  const measure = () => {
+    ctx.font = `${f.weight} ${titleSize}px ${f.family}`
+    const tw = titleImg ? imgW() : d.title ? ctx.measureText(d.title).width : 0
+    ctx.font = `400 ${lineSize}px ${f.family}`
+    const lw = d.line ? ctx.measureText(d.line).width : 0
+    return Math.max(tw, lw)
+  }
+  // Shrink everything so the watermark never covers more than 75% of the photo's width.
+  let textW = measure()
+  const maxText = w * 0.75 - pad * 2 - logoW
+  if (textW > maxText) { const k = maxText / textW; titleSize *= k; lineSize *= k; imgH *= k; textW = measure() }
+  const titleH = titleImg ? imgH : d.title ? titleSize : 0
+  const textH = titleH + (d.line ? lineSize * 1.35 : 0)
+  const innerH = Math.max(d.logo ? unit : 0, textH)
+  const bw = pad + logoW + textW + pad * 1.2
+  const bh = innerH + pad * 2
+  const x = d.position.endsWith('r') ? w - margin - bw : d.position.endsWith('l') ? margin : (w - bw) / 2
+  const y = d.position.startsWith('t') ? margin : h - margin - bh
+
+  ctx.save()
+  if (d.background !== 'none') {
+    ctx.globalAlpha = d.background === 'dark' ? 0.72 : 0.8
+    ctx.fillStyle = d.background === 'dark' ? '#0d0f0e' : '#ffffff'
+    ctx.beginPath(); ctx.roundRect(x, y, bw, bh, Math.min(bh / 2, unit * 0.5)); ctx.fill()
+    ctx.globalAlpha = 1
+  } else {
+    ctx.shadowColor = 'rgba(0,0,0,0.65)'; ctx.shadowBlur = unit * 0.18; ctx.shadowOffsetY = unit * 0.03
+  }
+  if (d.logo) {
+    const lx = x + pad, ly = y + (bh - unit) / 2, k = unit / 40
+    ctx.fillStyle = '#f9c22e'
+    ctx.beginPath(); ctx.arc(lx + unit / 2, ly + unit / 2, unit / 2, 0, Math.PI * 2); ctx.fill()
+    ctx.save(); ctx.shadowColor = 'transparent'
+    ctx.translate(lx, ly); ctx.scale(k, k); ctx.fillStyle = '#0d0f0e'
+    ctx.fill(new Path2D(LOTUS)); ctx.fill(new Path2D(LEAVES))
+    ctx.beginPath(); ctx.roundRect(12, 29.5, 16, 2.4, 1.2); ctx.fill()
+    ctx.restore()
+  }
+  const tx = x + pad + logoW
+  let ty = y + (bh - textH) / 2
+  const onLight = d.background === 'light'
+  const main = d.color === 'gold' ? (onLight ? '#8a6a12' : GOLD) : (onLight ? '#0d0f0e' : '#ffffff')
+  const sub = onLight ? '#3d3a33' : d.color === 'gold' ? '#f3ead2' : 'rgba(255,255,255,0.88)'
+  ctx.textBaseline = 'top'
+  if (titleImg) {
+    // Centre the picture over the line beneath it when the line is wider.
+    const iw = imgW()
+    ctx.drawImage(titleImg, tx + (d.line ? Math.max(0, (textW - iw) / 2) : 0), ty, iw, imgH); ty += imgH * 1.02
+  } else if (d.title) { ctx.fillStyle = main; ctx.font = `${f.weight} ${titleSize}px ${f.family}`; ctx.fillText(d.title, tx, ty); ty += titleSize * 1.08 }
+  if (d.line) { ctx.fillStyle = sub; ctx.font = `400 ${lineSize}px ${f.family}`; ctx.fillText(d.line, tx, ty + lineSize * 0.2) }
+  ctx.restore()
+}
+
+/** Loads an image (EXIF rotation applied) onto a canvas, scaled to maxSide. */
+export async function toCanvas(file: Blob, maxSide = MAX_SIDE) {
+  const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' })
+  const scale = Math.min(1, maxSide / Math.max(bmp.width, bmp.height))
+  const w = Math.round(bmp.width * scale), h = Math.round(bmp.height * scale)
+  const canvas = document.createElement('canvas')
+  canvas.width = w; canvas.height = h
+  const ctx = canvas.getContext('2d')!
+  ctx.fillStyle = '#ffffff' // a transparent PNG becomes white, not black, as a JPEG
+  ctx.fillRect(0, 0, w, h)
+  ctx.drawImage(bmp, 0, 0, w, h)
+  bmp.close()
+  return { canvas, ctx, w, h }
+}
+
+/** A watermarked JPEG of the image. Anything that is not an image comes back unchanged. */
+export async function watermark(file: Blob, name: string, design: WatermarkDesign): Promise<File> {
+  if (!file.type.startsWith('image/')) return file instanceof File ? file : new File([file], name, { type: file.type })
+  const { canvas, ctx, w, h } = await toCanvas(file)
+  await document.fonts?.ready
+  drawWatermark(ctx, w, h, design, await loadTitleImage(design))
+  const blob = await new Promise<Blob>((ok, fail) => canvas.toBlob((b) => (b ? ok(b) : fail(new Error('Could not watermark this photo'))), 'image/jpeg', 0.9))
+  return new File([blob], name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' })
+}
+
+const BUCKET = 'event-banners'
+const stamp = () => `${Date.now()}-${crypto.randomUUID().slice(0, 6)}`
+const ext = (name: string) => name.split('.').pop()?.toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg'
+
+async function put(path: string, file: Blob) {
+  const { error } = await supabase.storage.from(BUCKET).upload(path, file, { upsert: false, contentType: file.type || 'image/jpeg' })
+  if (error) throw new Error(error.message)
+  return path
+}
+
+/** Uploads a gallery photo: the clean original (kept for re-designs) and the watermarked copy that is shown. */
+export async function uploadGalleryPhoto(eventId: string, file: File, design: WatermarkDesign) {
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) throw new Error('Only JPG, PNG or WebP photos are allowed')
+  if (file.size > 25 * 1024 * 1024) throw new Error('Photo must be smaller than 25 MB')
+  const id = stamp()
+  const original = await put(`gallery/${eventId}/${ORIGINALS_FOLDER}/${id}.${ext(file.name)}`, file)
+  const shown = await put(`gallery/${eventId}/${WATERMARK_FOLDER}/${id}.jpg`, await watermark(file, file.name, design))
+  return { url: publicUrl(BUCKET, shown), original }
+}
+
+/** Uploads a picture to use as the watermark title (kept as-is, transparency included). */
+export async function uploadTitleImage(file: File) {
+  if (!['image/png', 'image/webp'].includes(file.type)) throw new Error('Use a PNG or WebP with a transparent background')
+  if (file.size > 5 * 1024 * 1024) throw new Error('Title picture must be smaller than 5 MB')
+  return publicUrl(BUCKET, await put(`banners/titles/${stamp()}.${ext(file.name)}`, file))
+}
+
+/** Uploads a banner the same way; the original's path is kept in the event's design. */
+export async function uploadBanner(file: File, design: WatermarkDesign) {
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) throw new Error('Only JPG, PNG or WebP images are allowed')
+  if (file.size > 25 * 1024 * 1024) throw new Error('Image must be smaller than 25 MB')
+  const id = stamp()
+  const original = await put(`banners/${ORIGINALS_FOLDER}/${id}.${ext(file.name)}`, file)
+  const shown = await put(`banners/${WATERMARK_FOLDER}/${id}.jpg`, await watermark(file, file.name, design))
+  return { url: publicUrl(BUCKET, shown), original }
+}
+
+const pathOf = (url: string) => decodeURIComponent(url.split(`/object/public/${BUCKET}/`)[1]?.split('?')[0] ?? '')
+
+/** Finds the clean original of a shown image: its recorded path, or the older layout (same name, one folder up). */
+export async function findOriginal(url: string, known?: string): Promise<{ path: string; blob: Blob }> {
+  const tryPath = async (p: string) => { const r = await fetch(publicUrl(BUCKET, p), { cache: 'no-store' }); return r.ok ? { path: p, blob: await r.blob() } : null }
+  if (known) { const hit = await tryPath(known); if (hit) return hit }
+  const p = pathOf(url)
+  if (!isWatermarked(url)) { const hit = await tryPath(p); if (hit) return hit; throw new Error('Original not found') }
+  const dir = p.slice(0, p.indexOf(`/${WATERMARK_FOLDER}/`))
+  const base = p.slice(p.lastIndexOf('/') + 1).replace(/\.[^.]+$/, '').replace(/-n$/, '')
+  for (const e of ['jpg', 'jpeg', 'JPG', 'JPEG', 'png', 'webp']) { const hit = await tryPath(`${dir}/${base}.${e}`); if (hit) return hit }
+  throw new Error('Original not found')
+}
+
+/** Re-applies an event's design to its banner and every gallery photo, from the clean originals. */
+export async function reapplyWatermark(ev: { id: string; banner_url: string | null }, design: WatermarkDesign, onProgress: (done: number, total: number) => void) {
+  const photos = (await supabase.from('event_photos').select('id,url').eq('event_id', ev.id)).data ?? []
+  const originals = new Map(((await supabase.from('event_photo_originals').select('photo_id,path').eq('event_id', ev.id)).data ?? []).map((o) => [o.photo_id as string, o.path as string]))
+  const total = photos.length + (ev.banner_url ? 1 : 0)
+  const failed: string[] = []
+  let done = 0
+  for (const p of photos) {
+    try {
+      const o = await findOriginal(p.url, originals.get(p.id))
+      const shown = await put(`gallery/${ev.id}/${WATERMARK_FOLDER}/${stamp()}.jpg`, await watermark(o.blob, o.path, design))
+      const r = await supabase.from('event_photos').update({ url: publicUrl(BUCKET, shown) }).eq('id', p.id).select('id')
+      if (r.error || !r.data?.length) throw new Error(r.error?.message ?? 'Not saved')
+      if (!originals.has(p.id)) await supabase.from('event_photo_originals').upsert({ photo_id: p.id, event_id: ev.id, path: o.path })
+    } catch (e) { failed.push(e instanceof Error ? e.message : String(e)) }
+    onProgress(++done, total)
+  }
+  if (ev.banner_url) {
+    try {
+      const o = await findOriginal(ev.banner_url, design.banner_original)
+      const shown = await put(`banners/${WATERMARK_FOLDER}/${stamp()}.jpg`, await watermark(o.blob, o.path, design))
+      const r = await supabase.from('events').update({ banner_url: publicUrl(BUCKET, shown), watermark: { ...design, banner_original: o.path } }).eq('id', ev.id).select('id')
+      if (r.error || !r.data?.length) throw new Error(r.error?.message ?? 'Not saved')
+    } catch (e) { failed.push(`Banner: ${e instanceof Error ? e.message : String(e)}`) }
+    onProgress(++done, total)
+  }
+  return { total, failed }
+}
