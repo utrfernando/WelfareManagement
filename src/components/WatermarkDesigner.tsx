@@ -5,7 +5,7 @@ import { toast } from 'sonner'
 import { supabase, unwrap } from '@/lib/supabase'
 import { Button, Card, CardHeader, Checkbox, Field, Input, Notice, Select, useConfirm } from '@/components/ui'
 import { errMsg } from '@/lib/utils'
-import { DEFAULT_ORGANIZER, drawWatermark, findOriginal, FONTS, loadTitleImage, reapplyWatermark, resolveDesign, toCanvas, uploadTitleImage, type WatermarkDesign } from '@/lib/watermark'
+import { DEFAULT_ORGANIZER, findOriginal, FONTS, loadTitleImage, reapplyWatermark, renderWatermarked, resolveDesign, toCanvas, uploadTitleImage, type WatermarkDesign } from '@/lib/watermark'
 
 type Ev = { id: string; name: string; banner_url: string | null; watermark?: Partial<WatermarkDesign> | null }
 
@@ -52,10 +52,12 @@ export function WatermarkDesigner({ ev, canManage }: { ev: Ev; canManage: boolea
       await document.fonts?.ready
       const titleImg = await loadTitleImage(d).catch(() => null)
       if (cancelled) return
-      el.width = img.w; el.height = img.h
-      const ctx = el.getContext('2d')!
-      ctx.drawImage(img.canvas, 0, 0)
-      drawWatermark(ctx, img.w, img.h, d, titleImg)
+      const copy = document.createElement('canvas') // the badge draws on the photo itself, so work on a copy
+      copy.width = img.w; copy.height = img.h
+      copy.getContext('2d')!.drawImage(img.canvas, 0, 0)
+      const out = renderWatermarked(copy, d, titleImg)
+      el.width = out.width; el.height = out.height
+      el.getContext('2d')!.drawImage(out, 0, 0)
     })()
     return () => { cancelled = true }
   }, [d, sample.data])
@@ -87,6 +89,8 @@ export function WatermarkDesigner({ ev, canManage }: { ev: Ev; canManage: boolea
         </div>
         <fieldset disabled={!canManage || saving} className="space-y-3">
           <Checkbox label="Add a watermark to this event's photos" checked={d.enabled} onChange={(e) => set('enabled', e.currentTarget.checked)} />
+          <Field label="Style"><Select value={d.style} onChange={(e) => set('style', e.target.value as WatermarkDesign['style'])}>
+            <option value="bar">Footer bar under the photo (magazine style)</option><option value="badge">Corner badge on the photo</option></Select></Field>
           <Field label="Title picture" hint="Optional. A PNG with a transparent background, such as the title lettering from the event poster. It replaces the typed title.">
             {d.title_image ? (
               <div className="flex items-center gap-3">
@@ -96,19 +100,25 @@ export function WatermarkDesigner({ ev, canManage }: { ev: Ev; canManage: boolea
             ) : <Input type="file" accept="image/png,image/webp" disabled={titleBusy} onChange={(e) => { void onTitleImage(e.target.files?.[0]); e.target.value = '' }} />}
           </Field>
           {!d.title_image && <Field label="Title" hint="The event name, or anything you like"><Input value={d.title} maxLength={80} onChange={(e) => set('title', e.target.value)} /></Field>}
-          <Field label="Second line" hint="Leave empty for none">
+          {d.style === 'bar' && <Field label="Photographer credit" hint="Leave empty for none"><Input value={d.photographer} maxLength={80} placeholder="Photography by: …" onChange={(e) => set('photographer', e.target.value)} /></Field>}
+          <Field label={d.style === 'bar' ? 'Organizer line' : 'Second line'} hint="Leave empty for none">
             <Input value={d.line} maxLength={120} onChange={(e) => set('line', e.target.value)} />
             {d.line !== DEFAULT_ORGANIZER && <button type="button" className="mt-1 text-xs font-medium text-brand-700 hover:underline cursor-pointer" onClick={() => set('line', DEFAULT_ORGANIZER)}>Use “{DEFAULT_ORGANIZER}”</button>}
           </Field>
           <Field label="Font"><Select value={d.font} onChange={(e) => set('font', e.target.value as WatermarkDesign['font'])}>
             {Object.entries(FONTS).map(([k, f]) => <option key={k} value={k}>{f.label}</option>)}</Select></Field>
-          <div className="grid grid-cols-2 gap-3">
+          {d.style === 'bar' ? (
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Website" hint="Empty for none"><Input value={d.website} maxLength={60} onChange={(e) => set('website', e.target.value)} /></Field>
+              <Field label="Box on the right" hint="Empty for none"><Input value={d.box_text} maxLength={40} onChange={(e) => set('box_text', e.target.value)} /></Field>
+            </div>
+          ) : <div className="grid grid-cols-2 gap-3">
             <Field label="Text colour"><Select value={d.color} onChange={(e) => set('color', e.target.value as WatermarkDesign['color'])}><option value="gold">Poster gold</option><option value="white">White</option></Select></Field>
             <Field label="Background"><Select value={d.background} onChange={(e) => set('background', e.target.value as WatermarkDesign['background'])}><option value="dark">Dark band</option><option value="light">Light band</option><option value="none">None (shadow)</option></Select></Field>
             <Field label="Position"><Select value={d.position} onChange={(e) => set('position', e.target.value as WatermarkDesign['position'])}>
               <option value="br">Bottom right</option><option value="bc">Bottom centre</option><option value="bl">Bottom left</option><option value="tr">Top right</option><option value="tl">Top left</option></Select></Field>
             <Field label="Size"><Select value={d.size} onChange={(e) => set('size', e.target.value as WatermarkDesign['size'])}><option value="s">Small</option><option value="m">Medium</option><option value="l">Large</option></Select></Field>
-          </div>
+          </div>}
           <Checkbox label="Show the UGA Arena logo" checked={d.logo} onChange={(e) => set('logo', e.currentTarget.checked)} />
           {canManage ? (
             <div className="flex flex-wrap gap-2 pt-2">
