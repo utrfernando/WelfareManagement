@@ -4,7 +4,7 @@ import { Check, Download, ExternalLink, Eye, EyeOff, ImagePlus, Trash2, Users } 
 import { toast } from 'sonner'
 import { supabase, unwrap } from '@/lib/supabase'
 import { useAction } from '@/lib/hooks'
-import { resolveDesign, uploadGalleryPhoto, type WatermarkDesign } from '@/lib/watermark'
+import { removeFiles, resolveDesign, shownPath, uploadGalleryPhoto, type WatermarkDesign } from '@/lib/watermark'
 import { exportExcel } from '@/lib/export'
 import { Button, Card, CardHeader, DataTable, EmptyState, Input, Notice, StatCard, useConfirm, type Column } from '@/components/ui'
 import { cn, errMsg, fmtDateTime } from '@/lib/utils'
@@ -66,7 +66,14 @@ export function EventPhotos({ ev, canManage }: { ev: { id: string; name: string;
   const done = () => { setSelected(new Set()); void q.refetch() }
   const setPublic = useAction(async (a: { ids: string[]; value: boolean }) => unwrap(await supabase.from('event_photos').update({ is_public: a.value }).in('id', a.ids).select('id')),
     { invalidate: [['event-photos', ev.id]], onDone: done })
-  const remove = useAction(async (ids: string[]) => unwrap(await supabase.from('event_photos').delete().in('id', ids).select('id')),
+  const remove = useAction(async (ids: string[]) => {
+    // Note the files first (the originals' list goes with the rows), then delete the files too.
+    const shown = (q.data ?? []).filter((p) => ids.includes(p.id)).map((p) => shownPath(p.url))
+    const originals = ((await supabase.from('event_photo_originals').select('path').in('photo_id', ids)).data ?? []).map((o) => o.path as string)
+    const r = unwrap(await supabase.from('event_photos').delete().in('id', ids).select('id'))
+    await removeFiles([...shown, ...originals])
+    return r
+  },
     { success: 'Removed', invalidate: [['event-photos', ev.id]], onDone: done })
   const caption = useAction(async (a: { id: string; caption: string }) => unwrap(await supabase.from('event_photos').update({ caption: a.caption || null }).eq('id', a.id).select('id')), { invalidate: [['event-photos', ev.id]] })
   async function upload(files: FileList | null) {
