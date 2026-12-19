@@ -749,6 +749,19 @@ await step('a property sales person sells to their own staff from what Head Offi
   await rejects(as(seller, `select create_counter_sale($1::jsonb)`, [JSON.stringify({ customer: { full_name: 'X Y', email: 'xy@test.lk' }, items: [{ variant_id: v.id, qty: 1 }] })]), /Head Office welfare project/)
   // every staff sale is still filed under Head Office
   assert.equal(Number((await db.query(`select count(*) from orders where channel = 'counter' and property_id <> $1`, [HO])).rows[0].count), 0)
+  // the Orders count shows the seller their own property's open staff sales, not Head Office's or Riva's
+  // (the Riva sale above is still open: it must not count for Ghiri)
+  const ghiriOpen = Number((await db.query(`select count(*) from orders where status not in ('delivered','cancelled')
+    and (property_id = $1 or (channel = 'counter' and buyer_property_id = $1))`, [GHIRI])).rows[0].count)
+  assert.equal(Number((await one(seller, `select dashboard_stats(null)`)).open_orders), ghiriOpen)
+  const setStatus = (s) => db.transaction(async (tx) => {  // test-only: skip the order-workflow guard to reopen the sale
+    await tx.exec(`set local session_replication_role = replica`)
+    await tx.query(`update orders set status = $2 where id = $1`, [sale.order_id, s])
+  })
+  await setStatus('pending')  // Ghiri's own sale open again
+  assert.equal(Number((await one(seller, `select dashboard_stats(null)`)).open_orders), ghiriOpen + 1)
+  await setStatus('delivered')
+  assert.ok(Number((await one(T, `select dashboard_stats(null)`)).open_orders) > ghiriOpen, 'Head Office still sees every open order')
 })
 const propImport = join(import.meta.dirname, '..', 'imports', 'umbrella_properties.sql')
 if (existsSync(propImport)) {
