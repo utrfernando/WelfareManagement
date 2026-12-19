@@ -1,4 +1,6 @@
-import { lazy, Suspense, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, type ReactNode } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { supabase } from '@/lib/supabase'
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { ShieldOff } from 'lucide-react'
 import { useAuth } from '@/lib/auth'
@@ -83,6 +85,14 @@ function RequireStaff({ children }: { children: ReactNode }) {
 const financeView: [Module, Action][] = [['financial_management', 'view'], ['income_transactions', 'view'], ['expense_transactions', 'view'], ['expense_transactions', 'create'], ['income_transactions', 'create']]
 
 export default function App() {
+  const qc = useQueryClient()
+  // Event statuses follow their dates (migration 0034). Bring them up to date once per visit;
+  // if any changed, refetch so pages show the new status. Silent if the function is not there yet.
+  useEffect(() => {
+    supabase.rpc('refresh_event_statuses').then(({ data }) => {
+      if (typeof data === 'number' && data > 0) void qc.invalidateQueries()
+    }, () => {})
+  }, [qc])
   return (
     <Suspense fallback={<Loading />}>
       <Routes>
