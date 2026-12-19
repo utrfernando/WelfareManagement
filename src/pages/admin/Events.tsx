@@ -5,7 +5,7 @@ import { CalendarDays, Copy, MapPin, Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuth } from '@/lib/auth'
 import { rpc, supabase, unwrap } from '@/lib/supabase'
-import { resolveDesign, uploadBanner, type WatermarkDesign } from '@/lib/watermark'
+import { removeFiles, resolveDesign, shownPath, uploadBanner, type WatermarkDesign } from '@/lib/watermark'
 import { useAction, useStaffList } from '@/lib/hooks'
 import { Badge, Button, Card, Checkbox, Dialog, EmptyState, Field, Input, LoadingBlock, PageHeader, Select, StatusBadge, Textarea } from '@/components/ui'
 import { errMsg, fmtDate, fmtTimeRange, money } from '@/lib/utils'
@@ -104,6 +104,8 @@ export function EventDialog({ ev, onClose, defaultKind }: { ev?: EventRow; onClo
       ...(bannerOriginal ? { watermark: { ...(ev?.watermark ?? {}), banner_original: bannerOriginal } } : {}) }
     if (ev) {
       unwrap(await supabase.from('events').update(row).eq('id', ev.id).select('id').single())
+      // A new banner replaced the old one: its watermarked copy and original are no longer used.
+      if (bannerOriginal && ev.banner_url !== banner) await removeFiles([shownPath(ev.banner_url), ev.watermark?.banner_original])
       if (Number(f.allocated_budget) !== Number(ev.allocated_budget) || Number(f.expected_income) !== Number(ev.expected_income))
         await rpc('set_event_budget', { p_event: ev.id, p_budget: Number(f.allocated_budget), p_expected_income: Number(f.expected_income) })
       return ev.id
