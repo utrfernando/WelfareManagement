@@ -768,4 +768,31 @@ if (existsSync(propImport)) {
   })
 }
 
+await step('event statuses follow the calendar: ongoing on the day, completed after, cancelled untouched', async () => {
+  const cat = (await db.query(`select id from event_categories where kind = 'general' limit 1`)).rows[0].id
+  const add = async (name, from, to, status = 'planning') => (await db.query(
+    `insert into events (name, category_id, start_date, end_date, status) values ($1, $2, current_date + $3::int, current_date + $4::int, $5) returning id, status`,
+    [name, cat, from, to, status])).rows[0]
+  const statusOf = async (id) => (await db.query(`select status from events where id = $1`, [id])).rows[0].status
+  // Saving sets the right status straight away (dates far enough from today that time zones do not matter).
+  assert.equal((await add('Held last week', -7, -6, 'upcoming')).status, 'completed')
+  const now = await add('Running now', -2, 2, 'upcoming')
+  assert.equal(now.status, 'ongoing')
+  const later = await add('Next month', 30, 30, 'planning')
+  assert.equal(later.status, 'planning')                                   // before the event, people choose planning/upcoming
+  assert.equal((await add('Called off', -7, -7, 'cancelled')).status, 'cancelled')
+  // A party held yesterday that was saved before this rule existed: the daily refresh completes it.
+  const stale = await add('Stale party', 30, 30, 'upcoming')
+  await db.query(`alter table events disable trigger events_status_by_date`)
+  await db.query(`update events set start_date = current_date - 5, end_date = current_date - 5 where id = $1`, [stale.id])
+  await db.query(`alter table events enable trigger events_status_by_date`)
+  assert.equal(await statusOf(stale.id), 'upcoming')
+  assert.ok(await one(null, `select refresh_event_statuses()`) >= 1)        // anyone may run it; it only fixes dates
+  assert.equal(await statusOf(stale.id), 'completed')
+  assert.equal(await one(null, `select refresh_event_statuses()`), 0)       // nothing left to change
+  // Moving an event's dates into the future puts it back to upcoming.
+  await db.query(`update events set start_date = current_date + 40, end_date = current_date + 40 where id = $1`, [now.id])
+  assert.equal(await statusOf(now.id), 'upcoming')
+})
+
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`)
