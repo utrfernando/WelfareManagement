@@ -17,6 +17,14 @@ export const DEFAULT_ORGANIZER = 'Organized by Uga Resorts Information Technolog
 
 export type WatermarkDesign = {
   enabled: boolean
+  /** badge: a small mark in a corner of the photo. bar: a full-width strip added under the photo, magazine style. */
+  style: 'badge' | 'bar'
+  /** Footer bar only: e.g. "Photography by: …" (empty for none). */
+  photographer: string
+  /** Footer bar only: website or contact shown on the right (empty for none). */
+  website: string
+  /** Footer bar only: words in the coloured box at the right end (empty for none). */
+  box_text: string
   title: string
   line: string
   font: 'times' | 'archivo' | 'georgia'
@@ -42,6 +50,11 @@ const GOLD = '#e8c46b' // the gold of the event poster text
 export function resolveDesign(raw: Partial<WatermarkDesign> | null | undefined, eventName: string): WatermarkDesign {
   return {
     enabled: raw?.enabled ?? true,
+    // New events (no saved design) get the footer bar; designs saved before it existed keep their badge.
+    style: raw?.style ?? (raw?.enabled === undefined ? 'bar' : 'badge'),
+    photographer: raw?.photographer ?? '',
+    website: raw?.website ?? 'www.ugaresorts.com',
+    box_text: raw?.box_text ?? 'Welfare Society of Uga Resorts',
     title: raw?.title?.trim() || eventName,
     line: raw?.line ?? DEFAULT_ORGANIZER,
     font: raw?.font ?? 'times',
@@ -103,16 +116,7 @@ export function drawWatermark(ctx: CanvasRenderingContext2D, w: number, h: numbe
   } else {
     ctx.shadowColor = 'rgba(0,0,0,0.65)'; ctx.shadowBlur = unit * 0.18; ctx.shadowOffsetY = unit * 0.03
   }
-  if (d.logo) {
-    const lx = x + pad, ly = y + (bh - unit) / 2, k = unit / 40
-    ctx.fillStyle = '#f9c22e'
-    ctx.beginPath(); ctx.arc(lx + unit / 2, ly + unit / 2, unit / 2, 0, Math.PI * 2); ctx.fill()
-    ctx.save(); ctx.shadowColor = 'transparent'
-    ctx.translate(lx, ly); ctx.scale(k, k); ctx.fillStyle = '#0d0f0e'
-    ctx.fill(new Path2D(LOTUS)); ctx.fill(new Path2D(LEAVES))
-    ctx.beginPath(); ctx.roundRect(12, 29.5, 16, 2.4, 1.2); ctx.fill()
-    ctx.restore()
-  }
+  if (d.logo) { ctx.save(); ctx.shadowColor = 'transparent'; drawLogo(ctx, x + pad, y + (bh - unit) / 2, unit); ctx.restore() }
   const tx = x + pad + logoW
   let ty = y + (bh - textH) / 2
   const onLight = d.background === 'light'
@@ -126,6 +130,116 @@ export function drawWatermark(ctx: CanvasRenderingContext2D, w: number, h: numbe
   } else if (d.title) { ctx.fillStyle = main; ctx.font = `${f.weight} ${titleSize}px ${f.family}`; ctx.fillText(d.title, tx, ty); ty += titleSize * 1.08 }
   if (d.line) { ctx.fillStyle = sub; ctx.font = `400 ${lineSize}px ${f.family}`; ctx.fillText(d.line, tx, ty + lineSize * 0.2) }
   ctx.restore()
+}
+
+const STRIPE = ['#7a1414', '#e8c46b', '#1f6b45', '#0d0f0e'] // maroon, poster gold, UGA green, ink
+
+/** Fits text into maxW by shrinking the font; returns the size used. */
+function fit(ctx: CanvasRenderingContext2D, text: string, size: number, weight: number, family: string, maxW: number) {
+  ctx.font = `${weight} ${size}px ${family}`
+  const tw = ctx.measureText(text).width
+  if (tw > maxW && tw > 0) { size *= maxW / tw; ctx.font = `${weight} ${size}px ${family}` }
+  return size
+}
+
+function drawLogo(ctx: CanvasRenderingContext2D, x: number, y: number, d: number) {
+  const k = d / 40
+  ctx.save()
+  ctx.fillStyle = '#f9c22e'
+  ctx.beginPath(); ctx.arc(x + d / 2, y + d / 2, d / 2, 0, Math.PI * 2); ctx.fill()
+  ctx.translate(x, y); ctx.scale(k, k); ctx.fillStyle = '#0d0f0e'
+  ctx.fill(new Path2D(LOTUS)); ctx.fill(new Path2D(LEAVES))
+  ctx.beginPath(); ctx.roundRect(12, 29.5, 16, 2.4, 1.2); ctx.fill()
+  ctx.restore()
+}
+
+/** The magazine-style strip: event title block, credits, website, coloured box and a colour stripe. y0 = top of the strip. */
+function drawBar(ctx: CanvasRenderingContext2D, w: number, y0: number, B: number, d: WatermarkDesign, titleImg?: ImageBitmap | null) {
+  const f = FONTS[d.font]
+  const stripe = Math.max(3, Math.round(B * 0.08))
+  const bh = B - stripe
+  ctx.save()
+  ctx.textBaseline = 'middle'
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(0, y0, w, bh)
+  STRIPE.forEach((c, i) => { ctx.fillStyle = c; ctx.fillRect((w / STRIPE.length) * i, y0 + bh, w / STRIPE.length + 1, stripe) })
+  const pad = bh * 0.16
+  const mid = y0 + bh / 2
+
+  // Left: the event's title block on poster maroon (title picture, or the typed title in gold), with the logo.
+  const logoD = d.logo ? bh * 0.56 : 0
+  let titleW: number
+  if (titleImg) titleW = Math.min(w * 0.3, (titleImg.width / titleImg.height) * (bh - pad * 2))
+  else { ctx.font = `${f.weight} ${bh * 0.3}px ${f.family}`; titleW = Math.min(w * 0.3, ctx.measureText(d.title).width) }
+  const leftW = pad + (logoD ? logoD + pad * 0.7 : 0) + titleW + pad
+  ctx.fillStyle = '#5c1010'; ctx.fillRect(0, y0, leftW, bh)
+  let x = pad
+  if (logoD) { drawLogo(ctx, x, mid - logoD / 2, logoD); x += logoD + pad * 0.7 }
+  if (titleImg) {
+    const ih = Math.min(bh - pad * 2, (titleW / titleImg.width) * titleImg.height)
+    ctx.drawImage(titleImg, x, mid - ih / 2, (titleImg.width / titleImg.height) * ih, ih)
+  } else if (d.title) {
+    ctx.fillStyle = GOLD; fit(ctx, d.title, bh * 0.3, f.weight, f.family, titleW); ctx.fillText(d.title, x, mid)
+  }
+
+  // Right: the coloured box, then the website to its left.
+  let right = w
+  if (d.box_text) {
+    const SANS = '"Archivo Variable", Archivo, "Segoe UI", sans-serif'
+    // Longer words wrap onto two lines, split at the space nearest the middle.
+    const words = d.box_text.trim().split(/\s+/)
+    let lines = [d.box_text.trim()]
+    if (words.length > 2 && d.box_text.length > 14) {
+      let best = 1, diff = Infinity
+      for (let i = 1; i < words.length; i++) { const a = words.slice(0, i).join(' ').length, b = words.slice(i).join(' ').length; if (Math.abs(a - b) < diff) { diff = Math.abs(a - b); best = i } }
+      lines = [words.slice(0, best).join(' '), words.slice(best).join(' ')]
+    }
+    const size = lines.length > 1 ? bh * 0.21 : bh * 0.26
+    ctx.font = `700 ${size}px ${SANS}`
+    const boxW = Math.min(w * 0.24, Math.max(...lines.map((l) => ctx.measureText(l).width)) + pad * 2.4)
+    right = w - boxW
+    ctx.fillStyle = '#1f6b45'; ctx.fillRect(right, y0, boxW, bh)
+    ctx.fillStyle = '#ffffff'; ctx.textAlign = 'center'
+    const s = Math.min(...lines.map((l) => fit(ctx, l, size, 700, SANS, boxW - pad * 2)))
+    ctx.font = `700 ${s}px ${SANS}`
+    lines.forEach((l, i) => ctx.fillText(l, right + boxW / 2, mid + (lines.length > 1 ? (i === 0 ? -s * 0.62 : s * 0.62) : 0)))
+    ctx.textAlign = 'left'
+  }
+  const midStart = leftW + pad * 1.6
+  let webW = 0
+  if (d.website) {
+    ctx.fillStyle = '#1c1c1a'; ctx.textAlign = 'right'
+    fit(ctx, d.website, bh * 0.22, 600, '"Archivo Variable", Archivo, "Segoe UI", sans-serif', (right - midStart) * 0.38)
+    webW = ctx.measureText(d.website).width
+    ctx.fillText(d.website, right - pad * 1.4, mid); ctx.textAlign = 'left'
+  }
+
+  // Middle: photographer credit over the organiser line.
+  const lines = [d.photographer && { t: d.photographer, s: bh * 0.24, wt: 600, c: '#1c1c1a' }, d.line && { t: d.line, s: bh * 0.2, wt: 400, c: '#4a463e' }].filter(Boolean) as { t: string; s: number; wt: number; c: string }[]
+  const midW = right - (webW ? webW + pad * 2.8 : pad * 1.4) - midStart
+  lines.forEach((l, i) => {
+    ctx.fillStyle = l.c
+    fit(ctx, l.t, l.s, l.wt, f.family, midW)
+    const offset = lines.length === 1 ? 0 : (i === 0 ? -bh * 0.17 : bh * 0.17)
+    ctx.fillText(l.t, midStart, mid + offset)
+  })
+  ctx.restore()
+}
+
+/** The photo with its watermark: a corner badge drawn on it, or a footer bar added under it. */
+export function renderWatermarked(photo: HTMLCanvasElement, d: WatermarkDesign, titleImg?: ImageBitmap | null): HTMLCanvasElement {
+  const w = photo.width, h = photo.height
+  if (!d.enabled || d.style !== 'bar') {
+    const ctx = photo.getContext('2d')!
+    drawWatermark(ctx, w, h, d, titleImg)
+    return photo
+  }
+  const B = Math.round(Math.max(56, Math.min(w * 0.075, h * 0.16)))
+  const out = document.createElement('canvas')
+  out.width = w; out.height = h + B
+  const ctx = out.getContext('2d')!
+  ctx.drawImage(photo, 0, 0)
+  drawBar(ctx, w, h, B, d, titleImg)
+  return out
 }
 
 /** Loads an image (EXIF rotation applied) onto a canvas, scaled to maxSide. */
@@ -146,9 +260,9 @@ export async function toCanvas(file: Blob, maxSide = MAX_SIDE) {
 /** A watermarked JPEG of the image. Anything that is not an image comes back unchanged. */
 export async function watermark(file: Blob, name: string, design: WatermarkDesign): Promise<File> {
   if (!file.type.startsWith('image/')) return file instanceof File ? file : new File([file], name, { type: file.type })
-  const { canvas, ctx, w, h } = await toCanvas(file)
+  const { canvas: photo } = await toCanvas(file)
   await document.fonts?.ready
-  drawWatermark(ctx, w, h, design, await loadTitleImage(design))
+  const canvas = renderWatermarked(photo, design, await loadTitleImage(design))
   const blob = await new Promise<Blob>((ok, fail) => canvas.toBlob((b) => (b ? ok(b) : fail(new Error('Could not watermark this photo'))), 'image/jpeg', 0.9))
   return new File([blob], name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' })
 }
