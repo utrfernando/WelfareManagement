@@ -1,4 +1,5 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import type { Session } from '@supabase/supabase-js'
 import { supabase, rpc } from './supabase'
 import { eventModule, type Action, type EventPermission, type Module } from './permissions'
@@ -60,6 +61,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null)
   const [access, setAccess] = useState<Access | null>(null)
   const [loading, setLoading] = useState(true)
+  const qc = useQueryClient()
+  const lastUser = useRef<string | null | undefined>(undefined)
   const [viewProp, setViewProp] = useState<string | null>(() => localStorage.getItem(VIEW_KEY))
   const setViewProperty = useCallback((id: string | null) => {
     setViewProp(id)
@@ -73,18 +76,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     supabase.auth.getSession().then(async ({ data }) => {
+      lastUser.current = data.session?.user?.id ?? null
       setSession(data.session)
       await load(data.session)
       setLoading(false)
     })
     const { data: sub } = supabase.auth.onAuthStateChange((event, s) => {
+      // A different person (or nobody) is now signed in: drop everything the last one loaded,
+      // so no counts or lists of theirs show before the new person's data arrives.
+      const uid = s?.user?.id ?? null
+      if (uid !== lastUser.current) { lastUser.current = uid; qc.clear() }
       setSession(s)
       if (event === 'SIGNED_IN' || event === 'SIGNED_OUT' || event === 'USER_UPDATED') {
         setTimeout(() => { void load(s) }, 0) // avoid calling Supabase inside the callback
       }
     })
     return () => sub.subscription.unsubscribe()
-  }, [load])
+  }, [load, qc])
 
   const value = useMemo<AuthCtx>(() => {
     const perms = new Set(access?.permissions ?? [])
