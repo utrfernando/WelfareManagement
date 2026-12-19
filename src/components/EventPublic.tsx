@@ -2,8 +2,9 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Check, Download, ExternalLink, Eye, EyeOff, ImagePlus, Trash2, Users } from 'lucide-react'
 import { toast } from 'sonner'
-import { publicUrl, supabase, unwrap, uploadFile } from '@/lib/supabase'
+import { supabase, unwrap } from '@/lib/supabase'
 import { useAction } from '@/lib/hooks'
+import { resolveDesign, uploadGalleryPhoto, type WatermarkDesign } from '@/lib/watermark'
 import { exportExcel } from '@/lib/export'
 import { Button, Card, CardHeader, DataTable, EmptyState, Input, Notice, StatCard, useConfirm, type Column } from '@/components/ui'
 import { cn, errMsg, fmtDateTime } from '@/lib/utils'
@@ -55,7 +56,7 @@ type Photo = { id: string; url: string; caption: string | null; sort_order: numb
 type View = 'all' | 'public' | 'hidden'
 
 /** Photo gallery of an event. Committee members choose which photos visitors see on the website. */
-export function EventPhotos({ ev, canManage }: { ev: { id: string; is_public: boolean }; canManage: boolean }) {
+export function EventPhotos({ ev, canManage }: { ev: { id: string; name: string; is_public: boolean; watermark?: Partial<WatermarkDesign> | null }; canManage: boolean }) {
   const confirm = useConfirm()
   const [busy, setBusy] = useState<string | null>(null)
   const [view, setView] = useState<View>('all')
@@ -75,8 +76,9 @@ export function EventPhotos({ ev, canManage }: { ev: { id: string; is_public: bo
     for (const [i, f] of list.entries()) {
       setBusy(`Uploading ${i + 1} of ${list.length}…`)
       try {
-        const path = await uploadFile('event-banners', `gallery/${ev.id}`, f, 5)
-        unwrap(await supabase.from('event_photos').insert({ event_id: ev.id, url: publicUrl('event-banners', path), sort_order: 100 + (q.data?.length ?? 0) + i }).select('id'))
+        const up = await uploadGalleryPhoto(ev.id, f, resolveDesign(ev.watermark, ev.name))
+        const row = unwrap(await supabase.from('event_photos').insert({ event_id: ev.id, url: up.url, sort_order: 100 + (q.data?.length ?? 0) + i }).select('id').single()) as { id: string }
+        await supabase.from('event_photo_originals').insert({ photo_id: row.id, event_id: ev.id, path: up.original }) // kept so a new design can be re-applied
         ok++
       } catch (e) { toast.error(`${f.name}: ${errMsg(e)}`) }
     }
@@ -99,7 +101,7 @@ export function EventPhotos({ ev, canManage }: { ev: { id: string; is_public: bo
           <ImagePlus className="size-4" />{busy ?? 'Add photos'}
           <input type="file" accept="image/jpeg,image/png,image/webp" multiple className="sr-only" disabled={!!busy} onChange={(e) => { void upload(e.target.files); e.target.value = '' }} />
         </label>} />
-      {!photos.length ? <EmptyState icon={ImagePlus} title="No photos yet" description="JPG, PNG or WebP up to 5 MB each. You can pick several at once." /> : (
+      {!photos.length ? <EmptyState icon={ImagePlus} title="No photos yet" description="JPG, PNG or WebP up to 25 MB each. You can pick several at once. Every photo gets this event's watermark (Watermark tab)." /> : (
         <>
           <div className="flex flex-wrap items-center gap-2 border-b border-stone-100 px-4 pb-3">
             {([['all', `All ${photos.length}`], ['public', `On website ${onSite}`], ['hidden', `Hidden ${photos.length - onSite}`]] as const).map(([k, label]) => (
