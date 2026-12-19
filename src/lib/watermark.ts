@@ -113,6 +113,7 @@ export function drawWatermark(ctx: CanvasRenderingContext2D, w: number, h: numbe
     ctx.fillStyle = d.background === 'dark' ? '#0d0f0e' : '#ffffff'
     ctx.beginPath(); ctx.roundRect(x, y, bw, bh, Math.min(bh / 2, unit * 0.5)); ctx.fill()
     ctx.globalAlpha = 1
+    if (d.background === 'dark') { ctx.strokeStyle = 'rgba(232,196,107,0.7)'; ctx.lineWidth = Math.max(1, unit * 0.03); ctx.stroke() } // gold edge
   } else {
     ctx.shadowColor = 'rgba(0,0,0,0.65)'; ctx.shadowBlur = unit * 0.18; ctx.shadowOffsetY = unit * 0.03
   }
@@ -153,75 +154,120 @@ function drawLogo(ctx: CanvasRenderingContext2D, x: number, y: number, d: number
   ctx.restore()
 }
 
-/** The magazine-style strip: event title block, credits, website, coloured box and a colour stripe. y0 = top of the strip. */
+const SANS = '"Archivo Variable", Archivo, "Segoe UI", "Noto Sans Sinhala", sans-serif'
+const INK = '#14110f'
+const CREAM = '#f6efe1'
+const MUTED = 'rgba(246,239,225,0.62)'
+
+/** Letter spacing where the browser supports it (Chrome, Edge, Safari 17+); a no-op elsewhere. */
+function spacing(ctx: CanvasRenderingContext2D, px: number) {
+  if ('letterSpacing' in ctx) (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = `${px}px`
+}
+
+/** A hairline that fades in and out at its ends, in gold. */
+function goldRule(ctx: CanvasRenderingContext2D, x0: number, y0: number, x1: number, y1: number, width: number) {
+  const g = ctx.createLinearGradient(x0, y0, x1, y1)
+  g.addColorStop(0, 'rgba(232,196,107,0)'); g.addColorStop(0.18, 'rgba(232,196,107,0.95)')
+  g.addColorStop(0.82, 'rgba(232,196,107,0.95)'); g.addColorStop(1, 'rgba(232,196,107,0)')
+  ctx.strokeStyle = g; ctx.lineWidth = width
+  ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke()
+}
+
+/** Splits words into two balanced lines when they are long. */
+function twoLines(text: string) {
+  const words = text.trim().split(/\s+/)
+  if (words.length < 3 || text.length <= 14) return [text.trim()]
+  let best = 1, diff = Infinity
+  for (let i = 1; i < words.length; i++) { const a = words.slice(0, i).join(' ').length, b = words.slice(i).join(' ').length; if (Math.abs(a - b) < diff) { diff = Math.abs(a - b); best = i } }
+  return [words.slice(0, best).join(' '), words.slice(best).join(' ')]
+}
+
+/**
+ * The footer bar, added under the photo: a dark, quiet band with gold hairlines.
+ * Left: logo and the event title (picture or gold serif). Middle: the photographer credit in italic serif over the
+ * organiser line in spaced small capitals. Right: the website, then the society's name in a gold-outlined box.
+ * A thin four-colour line (maroon, gold, green, ink) closes it at the bottom.
+ */
 function drawBar(ctx: CanvasRenderingContext2D, w: number, y0: number, B: number, d: WatermarkDesign, titleImg?: ImageBitmap | null) {
   const f = FONTS[d.font]
-  const stripe = Math.max(3, Math.round(B * 0.08))
+  const stripe = Math.max(2, Math.round(B * 0.045))
   const bh = B - stripe
+  const pad = bh * 0.2
+  const mid = y0 + bh / 2
   ctx.save()
   ctx.textBaseline = 'middle'
-  ctx.fillStyle = '#ffffff'; ctx.fillRect(0, y0, w, bh)
+
+  // Band: near-black with a soft warm glow from the left.
+  const bg = ctx.createLinearGradient(0, y0, w, y0)
+  bg.addColorStop(0, '#2a1512'); bg.addColorStop(0.35, INK); bg.addColorStop(1, '#0f0e0c')
+  ctx.fillStyle = bg; ctx.fillRect(0, y0, w, bh)
+  goldRule(ctx, 0, y0 + 0.5, w, y0 + 0.5, Math.max(1, bh * 0.018))
   STRIPE.forEach((c, i) => { ctx.fillStyle = c; ctx.fillRect((w / STRIPE.length) * i, y0 + bh, w / STRIPE.length + 1, stripe) })
-  const pad = bh * 0.16
-  const mid = y0 + bh / 2
 
-  // Left: the event's title block on poster maroon (title picture, or the typed title in gold), with the logo.
-  const logoD = d.logo ? bh * 0.56 : 0
-  let titleW: number
-  if (titleImg) titleW = Math.min(w * 0.3, (titleImg.width / titleImg.height) * (bh - pad * 2))
-  else { ctx.font = `${f.weight} ${bh * 0.3}px ${f.family}`; titleW = Math.min(w * 0.3, ctx.measureText(d.title).width) }
-  const leftW = pad + (logoD ? logoD + pad * 0.7 : 0) + titleW + pad
-  ctx.fillStyle = '#5c1010'; ctx.fillRect(0, y0, leftW, bh)
+  // Left: logo, then the title.
   let x = pad
-  if (logoD) { drawLogo(ctx, x, mid - logoD / 2, logoD); x += logoD + pad * 0.7 }
+  if (d.logo) { const ld = bh * 0.5; drawLogo(ctx, x, mid - ld / 2, ld); x += ld + pad * 0.75 }
+  const titleMax = w * 0.3
   if (titleImg) {
-    const ih = Math.min(bh - pad * 2, (titleW / titleImg.width) * titleImg.height)
-    ctx.drawImage(titleImg, x, mid - ih / 2, (titleImg.width / titleImg.height) * ih, ih)
+    const ih = bh * 0.68, iw = Math.min(titleMax, (titleImg.width / titleImg.height) * ih), h2 = (iw / titleImg.width) * titleImg.height
+    ctx.drawImage(titleImg, x, mid - h2 / 2, iw, h2); x += iw
   } else if (d.title) {
-    ctx.fillStyle = GOLD; fit(ctx, d.title, bh * 0.3, f.weight, f.family, titleW); ctx.fillText(d.title, x, mid)
+    ctx.fillStyle = GOLD
+    const s = fit(ctx, d.title, bh * 0.34, f.weight, f.family, titleMax)
+    ctx.font = `${f.weight} ${s}px ${f.family}`; ctx.fillText(d.title, x, mid); x += ctx.measureText(d.title).width
   }
+  x += pad * 1.1
+  goldRule(ctx, x, y0 + bh * 0.2, x, y0 + bh * 0.8, Math.max(1, bh * 0.014))
+  const midStart = x + pad * 1.1
 
-  // Right: the coloured box, then the website to its left.
-  let right = w
+  // Right: the box (gold outline, cream small capitals), then the website.
+  let right = w - pad
   if (d.box_text) {
-    const SANS = '"Archivo Variable", Archivo, "Segoe UI", sans-serif'
-    // Longer words wrap onto two lines, split at the space nearest the middle.
-    const words = d.box_text.trim().split(/\s+/)
-    let lines = [d.box_text.trim()]
-    if (words.length > 2 && d.box_text.length > 14) {
-      let best = 1, diff = Infinity
-      for (let i = 1; i < words.length; i++) { const a = words.slice(0, i).join(' ').length, b = words.slice(i).join(' ').length; if (Math.abs(a - b) < diff) { diff = Math.abs(a - b); best = i } }
-      lines = [words.slice(0, best).join(' '), words.slice(best).join(' ')]
-    }
-    const size = lines.length > 1 ? bh * 0.21 : bh * 0.26
-    ctx.font = `700 ${size}px ${SANS}`
-    const boxW = Math.min(w * 0.24, Math.max(...lines.map((l) => ctx.measureText(l).width)) + pad * 2.4)
-    right = w - boxW
-    ctx.fillStyle = '#1f6b45'; ctx.fillRect(right, y0, boxW, bh)
-    ctx.fillStyle = '#ffffff'; ctx.textAlign = 'center'
-    const s = Math.min(...lines.map((l) => fit(ctx, l, size, 700, SANS, boxW - pad * 2)))
-    ctx.font = `700 ${s}px ${SANS}`
-    lines.forEach((l, i) => ctx.fillText(l, right + boxW / 2, mid + (lines.length > 1 ? (i === 0 ? -s * 0.62 : s * 0.62) : 0)))
-    ctx.textAlign = 'left'
+    const lines = twoLines(d.box_text).map((l) => l.toUpperCase())
+    let s = lines.length > 1 ? bh * 0.15 : bh * 0.19
+    ctx.font = `600 ${s}px ${SANS}`; spacing(ctx, s * 0.16)
+    const textW = Math.max(...lines.map((l) => ctx.measureText(l).width))
+    const boxW = Math.min(w * 0.24, textW + pad * 2.2)
+    if (textW > boxW - pad * 2.2) { s *= (boxW - pad * 2.2) / textW; ctx.font = `600 ${s}px ${SANS}`; spacing(ctx, s * 0.16) }
+    const bx = right - boxW, by = y0 + bh * 0.2, bH = bh * 0.6
+    ctx.strokeStyle = 'rgba(232,196,107,0.9)'; ctx.lineWidth = Math.max(1, bh * 0.016)
+    ctx.beginPath(); ctx.roundRect(bx, by, boxW, bH, bH * 0.18); ctx.stroke()
+    ctx.fillStyle = CREAM; ctx.textAlign = 'center'
+    lines.forEach((l, i) => ctx.fillText(l, bx + boxW / 2, mid + (lines.length > 1 ? (i === 0 ? -s * 0.68 : s * 0.68) : 0)))
+    ctx.textAlign = 'left'; spacing(ctx, 0)
+    right = bx - pad * 1.2
   }
-  const midStart = leftW + pad * 1.6
-  let webW = 0
   if (d.website) {
-    ctx.fillStyle = '#1c1c1a'; ctx.textAlign = 'right'
-    fit(ctx, d.website, bh * 0.22, 600, '"Archivo Variable", Archivo, "Segoe UI", sans-serif', (right - midStart) * 0.38)
-    webW = ctx.measureText(d.website).width
-    ctx.fillText(d.website, right - pad * 1.4, mid); ctx.textAlign = 'left'
+    let s = bh * 0.16
+    ctx.font = `500 ${s}px ${SANS}`; spacing(ctx, s * 0.14)
+    const label = d.website.toUpperCase()
+    const maxW = (right - midStart) * 0.34
+    const tw = ctx.measureText(label).width
+    if (tw > maxW) { s *= maxW / tw; ctx.font = `500 ${s}px ${SANS}`; spacing(ctx, s * 0.14) }
+    ctx.fillStyle = MUTED; ctx.textAlign = 'right'; ctx.fillText(label, right, mid)
+    right -= ctx.measureText(label).width + pad * 1.4
+    ctx.textAlign = 'left'; spacing(ctx, 0)
   }
 
-  // Middle: photographer credit over the organiser line.
-  const lines = [d.photographer && { t: d.photographer, s: bh * 0.24, wt: 600, c: '#1c1c1a' }, d.line && { t: d.line, s: bh * 0.2, wt: 400, c: '#4a463e' }].filter(Boolean) as { t: string; s: number; wt: number; c: string }[]
-  const midW = right - (webW ? webW + pad * 2.8 : pad * 1.4) - midStart
-  lines.forEach((l, i) => {
-    ctx.fillStyle = l.c
-    fit(ctx, l.t, l.s, l.wt, f.family, midW)
-    const offset = lines.length === 1 ? 0 : (i === 0 ? -bh * 0.17 : bh * 0.17)
-    ctx.fillText(l.t, midStart, mid + offset)
-  })
+  // Middle: the photographer credit (italic serif) over the organiser line (spaced small capitals).
+  const midW = Math.max(10, right - midStart)
+  const both = !!(d.photographer && d.line)
+  if (d.photographer) {
+    ctx.fillStyle = CREAM
+    const s = fit(ctx, d.photographer, bh * 0.25, 400, f.family, midW)
+    ctx.font = `italic 400 ${s}px ${f.family}`
+    ctx.fillText(d.photographer, midStart, both ? mid - bh * 0.15 : mid)
+  }
+  if (d.line) {
+    const text = d.line.toUpperCase()
+    let s = bh * (both ? 0.135 : 0.16)
+    ctx.font = `500 ${s}px ${SANS}`; spacing(ctx, s * 0.18)
+    const tw = ctx.measureText(text).width
+    if (tw > midW) { s *= midW / tw; ctx.font = `500 ${s}px ${SANS}`; spacing(ctx, s * 0.18) }
+    ctx.fillStyle = both ? GOLD : MUTED
+    ctx.fillText(text, midStart, both ? mid + bh * 0.17 : mid)
+    spacing(ctx, 0)
+  }
   ctx.restore()
 }
 
