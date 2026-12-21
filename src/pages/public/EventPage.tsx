@@ -91,12 +91,17 @@ function RsvpForm({ e }: { e: PublicEvent }) {
   const key = `rsvp:${e.id}`
   const [done, setDone] = useState(() => localStorage.getItem(key))
   const [busy, setBusy] = useState(false)
+  const form = e.rsvp_form ?? {}
+  const questions = form.questions ?? []
+  const guests = form.guests !== false
   async function submit(ev: React.FormEvent<HTMLFormElement>) {
     ev.preventDefault()
     const f = Object.fromEntries(new FormData(ev.currentTarget)) as Record<string, string>
+    const answers = Object.fromEntries(questions.map((q) => [q.key, (f[`q_${q.key}`] ?? '').trim()]).filter(([, v]) => v))
     setBusy(true)
     try {
-      await rpc('rsvp_event', { p_event: e.id, p_name: f.name, p_property: f.property, p_department: f.department || null, p_contact: f.contact || null, p_guests: Number(f.guests || 0), p_note: f.note || null })
+      await rpc('rsvp_event', { p_event: e.id, p_name: f.name, p_property: f.property, p_department: f.department || null, p_contact: f.contact || null,
+        p_guests: guests ? Number(f.guests || 0) : 0, p_note: f.note || null, ...(questions.length ? { p_answers: answers } : {}) })
       localStorage.setItem(key, f.name!); setDone(f.name!)
       void qc.invalidateQueries({ queryKey: ['public-event', e.slug] }); void qc.invalidateQueries({ queryKey: ['public-events'] })
     } catch (err) { toast.error(errMsg(err)) } finally { setBusy(false) }
@@ -113,8 +118,9 @@ function RsvpForm({ e }: { e: PublicEvent }) {
   return (
     <form onSubmit={submit} className="space-y-4 rounded-[24px] bg-white p-7">
       <div>
-        <p className="font-display text-3xl font-extrabold text-ink">I'm coming</p>
-        <p className="mt-1 text-sm text-stone-500">Let the committee know you'll be there so they can plan food and seating.</p>
+        <p className="font-display text-3xl font-extrabold text-ink">{form.title || "I'm coming"}</p>
+        <p className="mt-1 text-sm text-stone-500">{form.intro || "Let the committee know you'll be there so they can plan food and seating."}</p>
+        {form.closes_at && <p className="mt-2 text-sm font-semibold text-brand-700">Closes {new Date(form.closes_at).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</p>}
       </div>
       <Field label="Your name" required><Input name="name" required minLength={2} maxLength={80} autoComplete="name" /></Field>
       <Field label="Property" required>
@@ -123,13 +129,23 @@ function RsvpForm({ e }: { e: PublicEvent }) {
           {(props.data ?? []).map((p) => <option key={p.code} value={p.code}>{p.name}</option>)}
         </Select>
       </Field>
-      <div className="grid grid-cols-2 gap-3">
+      <div className={guests ? 'grid grid-cols-2 gap-3' : ''}>
         <Field label="Department"><Input name="department" maxLength={60} /></Field>
-        <Field label="Guests" hint="Up to 5"><Input name="guests" type="number" min={0} max={5} defaultValue={0} /></Field>
+        {guests && <Field label="Guests" hint="Up to 5"><Input name="guests" type="number" min={0} max={5} defaultValue={0} /></Field>}
       </div>
+      {questions.map((q) => (
+        <Field key={q.key} label={q.label} required={q.required} hint={q.hint}>
+          {q.type === 'choice' ? (
+            <Select name={`q_${q.key}`} required={q.required} defaultValue="">
+              <option value="" disabled={q.required}>Choose…</option>
+              {(q.options ?? []).map((o) => <option key={o} value={o}>{o}</option>)}
+            </Select>
+          ) : <Input name={`q_${q.key}`} type={q.type === 'date' ? 'date' : 'text'} required={q.required} maxLength={120} />}
+        </Field>
+      ))}
       <Field label="Phone or email" hint="Optional, only the committee sees it"><Input name="contact" maxLength={80} /></Field>
-      <Field label="Note" hint="Dietary needs, questions"><Textarea name="note" rows={2} maxLength={300} /></Field>
-      <Button className="w-full" size="lg" loading={busy}>Count me in</Button>
+      <Field label="Note" hint={questions.length ? 'Anything the committee should know' : 'Dietary needs, questions'}><Textarea name="note" rows={2} maxLength={300} /></Field>
+      <Button className="w-full" size="lg" loading={busy}>{questions.length ? 'Send my application' : 'Count me in'}</Button>
     </form>
   )
 }

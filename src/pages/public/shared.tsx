@@ -4,12 +4,13 @@ import { ArrowUpRight, Camera, MapPin, Megaphone, Package, Pin, Users } from 'lu
 import { supabase, unwrap } from '@/lib/supabase'
 import { useAuth } from '@/lib/auth'
 import { fmtDate, fmtTimeRange, money } from '@/lib/utils'
+import type { RsvpForm } from '@/lib/rsvpForm'
 
 export type StoreProduct = { id: string; code: string; name: string; slug: string; description: string | null; category: string; category_slug: string
   public_price: number; member_price: number | null; promo_price: number | null; image_url: string | null; images: string[]; available: number; event_id: string | null }
 export type PublicEvent = { id: string; name: string; slug: string; kind: string; category: string; description: string | null; banner_url: string | null; start_date: string; end_date: string; venue: string | null; status: string; is_featured: boolean; start_time?: string | null; end_time?: string | null
   property?: string | null; property_code?: string | null; property_kind?: string | null
-  rsvp_open?: boolean; going?: number; photo_count?: number }
+  rsvp_open?: boolean; going?: number; photo_count?: number; rsvp_form?: RsvpForm | null }
 
 export function usePublicEvents() {
   return useQuery({ queryKey: ['public-events'], queryFn: async () => unwrap(await supabase.from('public_events').select('*').order('start_date', { ascending: false })) as PublicEvent[] })
