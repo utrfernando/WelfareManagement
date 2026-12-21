@@ -6,6 +6,8 @@ import { toast } from 'sonner'
 import { useAuth } from '@/lib/auth'
 import { rpc, supabase, unwrap } from '@/lib/supabase'
 import { removeFiles, resolveDesign, shownPath, uploadBanner, type WatermarkDesign } from '@/lib/watermark'
+import type { RsvpForm } from '@/lib/rsvpForm'
+import { cleanRsvpForm, RsvpFormEditor } from '@/components/RsvpFormEditor'
 import { useAction, useStaffList } from '@/lib/hooks'
 import { Badge, Button, Card, Checkbox, Dialog, EmptyState, Field, Input, LoadingBlock, PageHeader, Select, StatusBadge, Textarea } from '@/components/ui'
 import { errMsg, fmtDate, fmtTimeRange, money } from '@/lib/utils'
@@ -19,6 +21,7 @@ export type EventRow = {
   property_id?: string
   rsvp_open?: boolean
   watermark?: Partial<WatermarkDesign> | null
+  rsvp_form?: RsvpForm | null
 }
 const KIND_LABEL: Record<string, string> = { awurudu: 'Awurudu Uthsawaya', sports: 'UGA Battle', general: 'Welfare event' }
 
@@ -95,11 +98,14 @@ export function EventDialog({ ev, onClose, defaultKind }: { ev?: EventRow; onClo
   const [banner, setBanner] = useState(ev?.banner_url ?? '')
   const [bannerOriginal, setBannerOriginal] = useState<string | null>(null)
   const [bannerBusy, setBannerBusy] = useState(false)
+  const [rsvpForm, setRsvpForm] = useState<RsvpForm>(ev?.rsvp_form ?? {})
   const allowedCats = (cats.data ?? []).filter((c) => ev || canAny(['events', 'create'], [c.kind === 'awurudu' ? 'awurudu' : c.kind === 'sports' ? 'uga_battle' : 'events', 'create']))
   const save = useAction(async (f: Record<string, string>) => {
     const row = { name: f.name!.trim(), category_id: f.category_id, description: f.description || null, banner_url: banner || null, start_date: f.start_date, end_date: f.end_date, start_time: f.start_time || null, end_time: f.end_time || null,
       venue: f.venue || null, coordinator_id: f.coordinator_id || null, status: f.status, is_public: f.is_public === 'on', is_featured: f.is_featured === 'on', rsvp_open: f.rsvp_open === 'on',
       ...(propertyId ? { property_id: propertyId } : {}),
+      // only sent when someone set up a form, so events without one save as before
+      ...(ev?.rsvp_form || cleanRsvpForm(rsvpForm) ? { rsvp_form: cleanRsvpForm(rsvpForm) } : {}),
       // the new banner's clean original, so a changed watermark design can be re-applied to it
       ...(bannerOriginal ? { watermark: { ...(ev?.watermark ?? {}), banner_original: bannerOriginal } } : {}) }
     if (ev) {
@@ -159,6 +165,10 @@ export function EventDialog({ ev, onClose, defaultKind }: { ev?: EventRow; onClo
           <Checkbox name="is_featured" label="Featured" defaultChecked={ev?.is_featured} />
           <Checkbox name="rsvp_open" label="Take sign-ups on the website" defaultChecked={ev?.rsvp_open} />
         </div>
+        <details className="rounded-xl border border-stone-200 p-4 sm:col-span-2" open={!!ev?.rsvp_form}>
+          <summary className="cursor-pointer text-sm font-semibold text-ink">Sign-up form: questions, guests and closing time</summary>
+          <div className="mt-3"><RsvpFormEditor value={rsvpForm} onChange={setRsvpForm} /></div>
+        </details>
       </form>
     </Dialog>
   )
