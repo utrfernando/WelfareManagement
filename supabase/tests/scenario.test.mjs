@@ -808,4 +808,31 @@ await step('event statuses follow the calendar: ongoing on the day, completed af
   assert.equal(await statusOf(now.id), 'upcoming')
 })
 
+await step('an event can ask its own sign-up questions, hide guests and close by itself', async () => {
+  const cat = (await db.query(`select id from event_categories where kind = 'general' limit 1`)).rows[0].id
+  const form = { title: 'Apply', guests: false, questions: [
+    { key: 'gender', label: 'Gender', type: 'choice', options: ['Female', 'Male'], required: true },
+    { key: 'joined', label: 'Date you joined', type: 'date', required: true },
+    { key: 'epf', label: 'EPF number', type: 'text' }] }
+  const ev = (await db.query(`insert into events (name, category_id, start_date, end_date, is_public, rsvp_open, rsvp_form)
+    values ('Archery', $1, current_date + 20, current_date + 20, true, true, $2) returning id`, [cat, JSON.stringify(form)])).rows[0].id
+  const signUp = (name, answers, guests = 0) => as(null, `select rsvp_event($1, $2, null, null, null, $3, null, $4::jsonb)`, [ev, name, guests, JSON.stringify(answers)])
+  await rejects(signUp('Nimal Perera', { joined: '2024-01-05' }), /Please answer: Gender/)
+  await rejects(signUp('Nimal Perera', { gender: 'Other', joined: '2024-01-05' }), /Choose an option for: Gender/)
+  await rejects(signUp('Nimal Perera', { gender: 'Male', joined: 'last year' }), /Enter a date/)
+  await rejects(signUp('Nimal Perera', { gender: 'Male', joined: '2024-01-05' }, 2), /does not take guests/)
+  await signUp('Nimal Perera', { gender: 'Male', joined: '2024-01-05', epf: ' 1234 ', extra: 'ignored' })
+  const a = (await db.query(`select answers from event_rsvps where event_id = $1`, [ev])).rows[0].answers
+  assert.deepEqual(a, { gender: 'Male', joined: '2024-01-05', epf: '1234' })          // only its own questions, trimmed
+  assert.equal(await one(null, `select rsvp_form->>'title' from public_events where id = $1`, [ev]), 'Apply')
+  await rejects(as(null, `select answers from event_rsvps`))                           // visitors never see answers
+  // the old call without answers still works for events with no questions
+  const plain = (await db.query(`insert into events (name, category_id, start_date, end_date, is_public, rsvp_open) values ('Party', $1, current_date + 5, current_date + 5, true, true) returning id`, [cat])).rows[0].id
+  await as(null, `select rsvp_event($1, 'Kamala Silva', null, null, null, 1, null)`, [plain])
+  // a closing time in the past shuts sign-ups
+  await db.query(`update events set rsvp_form = rsvp_form || '{"closes_at":"2000-01-01T00:00:00Z"}' where id = $1`, [ev])
+  assert.equal(await one(null, `select rsvp_open from public_events where id = $1`, [ev]), false)
+  await rejects(signUp('Late Person', { gender: 'Female', joined: '2023-02-02' }), /closed/)
+})
+
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`)
