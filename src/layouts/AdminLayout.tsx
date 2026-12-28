@@ -13,7 +13,6 @@ import { BackButton } from '@/components/BackButton'
 import { ChangePasswordGate } from '@/components/UserPasswords'
 import { PropertySwitcher } from '@/components/Property'
 import { cn } from '@/lib/utils'
-import { useOrgName } from '@/lib/hooks'
 
 type NavItem = { to: string; label: string; icon: React.ComponentType<{ className?: string }>; show: boolean; badge?: number | null }
 
@@ -23,7 +22,6 @@ export default function AdminLayout() {
   const [open, setOpen] = useState(false)
   const loc = useLocation()
   const nav = useNavigate()
-  const org = useOrgName()
   useEffect(() => setOpen(false), [loc.pathname])
   const today = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
 
@@ -86,11 +84,7 @@ export default function AdminLayout() {
   const sidebar = (
     <div className="relative flex h-full flex-col overflow-hidden bg-ink text-white/70">
       <Link to="/admin" className="relative flex items-center gap-3 px-6 pt-7 pb-7">
-        <Logo />
-        <div className="min-w-0">
-          <p className="font-display text-[19px] leading-tight font-extrabold text-white">UGA Arena</p>
-          <p className="truncate text-xs text-white/45">{org === 'UGA Arena' ? 'Staff welfare association' : org}</p>
-        </div>
+        <Logo className="text-[22px] text-white" />
       </Link>
       <nav className="relative flex-1 space-y-6 overflow-y-auto px-3 pb-6 [scrollbar-color:rgb(255_255_255/0.15)_transparent] [scrollbar-width:thin]" aria-label="Main">
         {groups.map((g) => {

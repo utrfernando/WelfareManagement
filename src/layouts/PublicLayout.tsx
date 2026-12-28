@@ -52,8 +52,7 @@ export default function PublicLayout() {
       <header className="sticky top-0 z-40 bg-white">
         <div className="mx-auto flex h-[72px] max-w-7xl items-center gap-6 px-4 sm:px-8">
           <Link to="/" className="flex min-w-0 items-center gap-2.5">
-            <Logo size={36} />
-            <p className="max-w-[15rem] font-display text-[16px] leading-[1.05] font-extrabold text-ink">{org}</p>
+            <Logo className="text-[18px] text-ink" />
           </Link>
           <nav className="hidden flex-1 items-center justify-center gap-1 whitespace-nowrap lg:flex" aria-label="Site">
             {links.map((l) => (
@@ -91,7 +90,7 @@ export default function PublicLayout() {
       <footer className="bg-ink text-white/60">
         <div className="mx-auto grid max-w-7xl gap-10 px-4 pt-16 pb-10 sm:px-8 md:grid-cols-[1.5fr_1fr_1fr]">
           <div>
-            <div className="flex items-center gap-3"><Logo size={40} /><p className="font-display text-xl font-extrabold text-white">{org}</p></div>
+            <Logo className="text-[26px] text-white" />
             <p className="mt-4 max-w-sm text-[15px] leading-relaxed">{String(settings.data?.org_tagline ?? '')}</p>
           </div>
           <div>

@@ -75,8 +75,7 @@ export default function Login() {
     <div className="grid min-h-screen bg-paper p-3 lg:grid-cols-[1.1fr_1fr]">
       <div className="hidden flex-col justify-between overflow-hidden rounded-[28px] bg-ink p-12 text-white lg:flex">
         <Link to="/" className="flex items-center gap-3">
-          <Logo size={42} />
-          <span className="font-display text-2xl font-extrabold">UGA Arena</span>
+          <Logo className="text-[28px]" />
         </Link>
         <div>
           <h1 className="font-display text-[64px] leading-[0.94] font-extrabold xl:text-[76px]">Welfare.<br />Events.<br /><span className="text-gold-400">Finances.</span></h1>
@@ -93,7 +92,7 @@ export default function Login() {
       <div className="flex items-center justify-center p-6 sm:p-10">
         <div className="w-full max-w-[400px] animate-fade-in">
           <BackButton className="mb-8 flex w-fit bg-paper" />
-          <Link to="/" className="mb-10 flex items-center gap-2.5 lg:hidden"><Logo size={36} /><span className="font-display text-xl font-extrabold text-ink">UGA Arena</span></Link>
+          <Link to="/" className="mb-10 flex items-center gap-2.5 lg:hidden"><Logo className="text-[24px] text-ink" /></Link>
           <h2 className="font-display text-[40px] leading-none font-extrabold text-ink">
             {mode === 'login' ? 'Welcome back' : mode === 'request' ? 'Request a staff account' : 'Reset your password'}
           </h2>
