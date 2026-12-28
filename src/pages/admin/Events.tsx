@@ -22,6 +22,8 @@ export type EventRow = {
   rsvp_open?: boolean
   watermark?: Partial<WatermarkDesign> | null
   rsvp_form?: RsvpForm | null
+  house_rule?: 'number' | 'property' | null
+  max_individual_entries?: number | null
 }
 const KIND_LABEL: Record<string, string> = { awurudu: 'Awurudu Uthsawaya', sports: 'UGA Battle', general: 'Welfare event' }
 

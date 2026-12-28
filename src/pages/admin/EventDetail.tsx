@@ -12,6 +12,7 @@ import { Badge, Button, Card, CardBody, CardHeader, DataTable, Dialog, Dropdown,
 import { SimpleCrud } from '@/components/SimpleCrud'
 import { EventPhotos, EventSignups } from '@/components/EventPublic'
 import { WatermarkDesigner } from '@/components/WatermarkDesigner'
+import { CertificatesButton, ParticipantTools, RaceTab, SportsSetupButton } from '@/components/SportsMeet'
 import { isCompanyFunds, TransactionDetail, TransactionDialog, txnColumns, useTransactions, type Txn } from '@/components/finance'
 import { GroupedBars } from '@/components/charts'
 import { errMsg, fmtDate, fmtDateTime, fmtTimeRange, money, titleCase } from '@/lib/utils'
@@ -29,14 +30,16 @@ export default function EventDetail() {
   const [editing, setEditing] = useState(false)
   const ev = q.data
   const teams = useQuery({ enabled: !!ev, queryKey: ['teams', { event_id: id }, 'min'], queryFn: async () => unwrap(await supabase.from('teams').select('id,name').eq('event_id', id!).order('name')) })
-  const parts = useQuery({ enabled: !!ev, queryKey: ['participants', { event_id: id }, 'min'], queryFn: async () => unwrap(await supabase.from('participants').select('id,full_name').eq('event_id', id!).order('full_name')) })
+  const parts = useQuery({ enabled: !!ev, queryKey: ['participants', { event_id: id }, 'min'], queryFn: async () => unwrap(await supabase.from('participants').select('id,full_name,team_id').eq('event_id', id!).order('full_name')) })
+  const props = useQuery({ queryKey: ['properties', 'min'], queryFn: async () => unwrap(await supabase.from('properties').select('id,name').order('sort_order')) })
   if (q.isLoading) return <LoadingBlock rows={6} />
   if (!ev) return <EmptyState title="Event not found or no access" />
   const c = (p: Parameters<typeof canEvent>[1]) => canEvent(ev, p)
   const competitive = ev.kind !== 'general'
   const gameWord = ev.kind === 'sports' ? 'Sports' : ev.kind === 'awurudu' ? 'Traditional games' : 'Competitions'
   const teamOpts = (teams.data ?? []).map((t) => ({ value: t.id, label: t.name }))
-  const partOpts = (parts.data ?? []).map((p) => ({ value: p.id, label: p.full_name }))
+  const partOpts = (parts.data ?? []).map((p) => ({ value: p.id, label: p.team_id ? `${p.full_name} · ${teamOpts.find((t) => t.value === p.team_id)?.label ?? ''}` : p.full_name }))
+  const propOpts = (props.data ?? []).map((p) => ({ value: p.id, label: p.name }))
   const sponsorsVisible = can('sponsors') || c('manage_sponsors')
 
   return (
@@ -89,25 +92,32 @@ export default function EventDetail() {
         <TabsContent value="watermark"><WatermarkDesigner key={ev.id} ev={ev} canManage={c('manage')} /></TabsContent>
         <TabsContent value="participants">
           <SimpleCrud table="participants" title="Participant" filter={{ event_id: ev.id }} canEdit={c('manage_participants')} order="full_name"
-            search={(r) => `${r.full_name} ${r.email ?? ''} ${r.contact_number ?? ''}`}
-            fields={[{ name: 'full_name', label: 'Participant name', required: true }, { name: 'contact_number', label: 'Contact number' }, { name: 'email', label: 'Email', type: 'email' },
+            search={(r) => `${r.full_name} ${r.employee_no ?? ''} ${r.email ?? ''} ${r.contact_number ?? ''}`}
+            toolbar={competitive && c('manage_participants') && <ParticipantTools ev={ev} />}
+            fields={[{ name: 'full_name', label: 'Participant name', required: true },
+              ...(competitive ? [{ name: 'employee_no', label: 'Employee number' }, { name: 'gender', label: 'Gender', type: 'select' as const, options: [{ value: 'male', label: 'Male' }, { value: 'female', label: 'Female' }] },
+                { name: 'property_id', label: 'Property', type: 'select' as const, options: propOpts }] : []),
+              { name: 'contact_number', label: 'Contact number' }, { name: 'email', label: 'Email', type: 'email' },
               { name: 'registration_date', label: 'Registration date', type: 'date', default: new Date().toISOString().slice(0, 10) },
               ...(competitive ? [{ name: 'team_id', label: 'Team / house', type: 'select' as const, options: teamOpts }] : []),
               { name: 'payment_status', label: 'Payment status', type: 'select', required: true, default: 'not_required', options: ['not_required', 'unpaid', 'paid', 'waived'].map((v) => ({ value: v, label: titleCase(v) })) },
               { name: 'participation_status', label: 'Participation status', type: 'select', required: true, default: 'registered', options: ['registered', 'confirmed', 'participated', 'withdrawn'].map((v) => ({ value: v, label: titleCase(v) })) },
               { name: 'notes', label: 'Notes', type: 'textarea' }]}
-            columns={[{ key: 'n', header: 'Name', sortValue: (r) => r.full_name as string, cell: (r) => <div><p className="font-medium">{r.full_name as string}</p><p className="text-xs text-stone-500">{[r.contact_number, r.email].filter(Boolean).join(' · ')}</p></div> },
+            columns={[{ key: 'n', header: 'Name', sortValue: (r) => r.full_name as string, cell: (r) => <div><p className="font-medium">{r.full_name as string}</p><p className="text-xs text-stone-500">{[r.employee_no, propOpts.find((p) => p.value === r.property_id)?.label, r.contact_number, r.email].filter(Boolean).join(' · ')}</p></div> },
               ...(competitive ? [{ key: 't', header: 'Team', cell: (r: R) => teamOpts.find((t) => t.value === r.team_id)?.label ?? '—' }] : []),
               { key: 'rd', header: 'Registered', cell: (r) => fmtDate(r.registration_date as string), hideOnMobile: true },
               { key: 'ps', header: 'Payment', cell: (r) => <StatusBadge status={r.payment_status as string} /> },
               { key: 'st', header: 'Status', cell: (r) => <StatusBadge status={r.participation_status as string} /> }]} />
         </TabsContent>
         <TabsContent value="teams">
-          <SimpleCrud table="teams" title="Team" filter={{ event_id: ev.id }} canEdit={c('manage')} order="name"
+          <SimpleCrud table="teams" title={ev.kind === 'sports' ? 'House' : 'Team'} filter={{ event_id: ev.id }} canEdit={c('manage')} order="name"
+            toolbar={ev.kind === 'sports' && c('manage') && <SportsSetupButton ev={ev} />}
             fields={[{ name: 'name', label: 'Name', required: true }, { name: 'kind', label: 'Type', type: 'select', required: true, default: ev.kind === 'sports' ? 'house' : 'team', options: [{ value: 'team', label: 'Team' }, { value: 'house', label: 'House' }] },
-              { name: 'colour', label: 'Colour', hint: 'e.g. #1d5637 or Green' }, { name: 'captain_name', label: 'Captain' }, { name: 'notes', label: 'Notes', type: 'textarea' }]}
+              { name: 'colour', label: 'Colour', hint: 'e.g. #1d5637 or Green' }, { name: 'captain_name', label: 'Captain' },
+              ...(ev.kind === 'sports' ? [{ name: 'vice_captain_name', label: 'Vice-captain' }, { name: 'sports_captain_name', label: 'Sports captain' }, { name: 'communication_name', label: 'Communication director' }] : []), { name: 'notes', label: 'Notes', type: 'textarea' }]}
             columns={[{ key: 'n', header: 'Team', cell: (r) => <span className="flex items-center gap-2">{r.colour ? <span className="size-3 rounded-full" style={{ background: r.colour as string }} /> : null}<b>{r.name as string}</b></span> },
-              { key: 'k', header: 'Type', cell: (r) => titleCase(r.kind as string) }, { key: 'c', header: 'Captain', cell: txt('captain_name') }]} />
+              { key: 'k', header: 'Type', cell: (r) => titleCase(r.kind as string) }, { key: 'c', header: 'Captain', cell: txt('captain_name') },
+              ...(ev.kind === 'sports' ? [{ key: 'v', header: 'Vice-captain', cell: txt('vice_captain_name'), hideOnMobile: true }, { key: 'sc', header: 'Sports captain', cell: txt('sports_captain_name'), hideOnMobile: true }, { key: 'cd', header: 'Communication director', cell: txt('communication_name'), hideOnMobile: true }] : [])]} />
         </TabsContent>
         <TabsContent value="games"><Games ev={ev} canManage={c('manage')} teamOpts={teamOpts} partOpts={partOpts} /></TabsContent>
         <TabsContent value="points"><PointsTable eventId={ev.id} /></TabsContent>
@@ -128,7 +138,7 @@ export default function EventDetail() {
             columns={[{ key: 'n', header: 'Name', cell: (r) => <b>{r.name as string}</b> }, { key: 'r', header: 'Role', cell: (r) => <Badge>{r.role as string}</Badge> }, { key: 'c', header: 'Contact', cell: txt('contact') }]} />
         </TabsContent>
         <TabsContent value="awards">
-          <SimpleCrud table="awards" title="Award" filter={{ event_id: ev.id }} canEdit={c('manage')}
+          <SimpleCrud table="awards" title="Award" filter={{ event_id: ev.id }} canEdit={c('manage')} toolbar={<CertificatesButton ev={ev} />}
             fields={[{ name: 'title', label: 'Award / certificate', required: true }, { name: 'recipient_name', label: 'Recipient', required: true },
               ...(competitive ? [{ name: 'recipient_team_id', label: 'Team', type: 'select' as const, options: teamOpts }] : []),
               { name: 'prize', label: 'Prize' }, { name: 'value', label: 'Prize value (Rs.)', type: 'number', default: 0 },
@@ -232,7 +242,11 @@ function Games({ ev, canManage, teamOpts, partOpts }: { ev: EventRow; canManage:
           { name: 'status', label: 'Status', type: 'select', required: true, default: 'planned', options: ['planned', 'open', 'in_progress', 'completed', 'cancelled'].map((v) => ({ value: v, label: titleCase(v) })) },
           { name: 'scheduled_at', label: 'Scheduled', type: 'datetime-local' }, { name: 'venue', label: 'Venue' }, { name: 'max_entries', label: 'Max entries', type: 'number', step: '1' },
           { name: 'prize_details', label: 'Prizes' }, { name: 'points_first', label: 'Points: 1st', type: 'number', default: 5 }, { name: 'points_second', label: 'Points: 2nd', type: 'number', default: 3 },
-          { name: 'points_third', label: 'Points: 3rd', type: 'number', default: 1 }, { name: 'description', label: 'Description', type: 'textarea' }, { name: 'rules', label: 'Rules', type: 'textarea' }]}
+          { name: 'points_third', label: 'Points: 3rd', type: 'number', default: 1 },
+          { name: 'points_participation', label: 'Points: taking part', type: 'number', default: 0, required: true, hint: 'Once per house, when the event has results' },
+          { name: 'gender', label: 'Open to', type: 'select', options: [{ value: 'male', label: 'Men only' }, { value: 'female', label: 'Women only' }], hint: 'Leave empty for everyone' },
+          { name: 'entries_per_house', label: 'People per house', type: 'number', step: '1', hint: 'For individual events' },
+          { name: 'counts_to_limit', label: "Counts towards each person's individual event limit", type: 'checkbox' }, { name: 'description', label: 'Description', type: 'textarea' }, { name: 'rules', label: 'Rules', type: 'textarea' }]}
         columns={[{ key: 'n', header: 'Name', cell: (r) => <button className="text-left font-medium text-brand-800 hover:underline cursor-pointer" onClick={() => setOpen(r as unknown as Game)}>{r.name as string}</button> },
           { key: 'c', header: 'Category', cell: txt('category') }, { key: 'f', header: 'Format', cell: (r) => titleCase(r.format as string) },
           { key: 'w', header: 'When', cell: (r) => fmtDateTime(r.scheduled_at as string), hideOnMobile: true }, { key: 's', header: 'Status', cell: (r) => <StatusBadge status={r.status as string} /> }]} />
@@ -246,19 +260,27 @@ function GameDialog({ game, ev, canManage, teamOpts, partOpts, onClose }: { game
   const team = game.format === 'team'
   const name = (r: R, t: string, p: string) => (team ? teamOpts.find((x) => x.value === r[t]) : partOpts.find((x) => x.value === r[p]))?.label ?? '—'
   const [placing, setPlacing] = useState(false)
+  // Only people or teams entered in this game can be placed, once there are entries
+  const entered = useQuery({ queryKey: ['competition_entries', { game_id: game.id }, 'min'], queryFn: async () =>
+    unwrap(await supabase.from('competition_entries').select('team_id,participant_id').eq('game_id', game.id).eq('status', 'registered')) })
+  const all = team ? teamOpts : partOpts
+  const inGame = new Set((entered.data ?? []).map((e) => (team ? e.team_id : e.participant_id)))
+  const whoOpts = inGame.size ? all.filter((o) => inGame.has(o.value)) : all
   const record = useAction((f: Record<string, string>) => rpc('record_result', { p_game: game.id, p_place: Number(f.place), p_team: team ? f.who : null, p_participant: team ? null : f.who,
     p_score: f.score || null, p_prize: f.prize || null, p_remarks: null }), { success: 'Result recorded', invalidate: [['competition_results', { game_id: game.id }], ['points', ev.id]], onDone: () => setPlacing(false) })
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()} title={game.name} description={`${titleCase(game.format)} · ${game.category ?? ''} · 1st ${game.points_first} / 2nd ${game.points_second} / 3rd ${game.points_third} pts`} wide>
       <Tabs defaultValue="entries">
-        <TabsList><TabsTrigger value="entries">Entries</TabsTrigger>{ev.kind === 'sports' && <TabsTrigger value="fixtures">Fixtures</TabsTrigger>}<TabsTrigger value="results">Results & winners</TabsTrigger></TabsList>
+        <TabsList><TabsTrigger value="entries">Entries</TabsTrigger>{ev.kind === 'sports' && <><TabsTrigger value="race">Heats & final</TabsTrigger><TabsTrigger value="fixtures">Fixtures</TabsTrigger></>}<TabsTrigger value="results">Results & winners</TabsTrigger></TabsList>
         <TabsContent value="entries">
           <SimpleCrud table="competition_entries" title="Entry" filter={{ game_id: game.id }} canEdit={canEvent(ev, 'manage_participants')}
             fields={[{ name: team ? 'team_id' : 'participant_id', label: team ? 'Team' : 'Participant', type: 'select', required: true, options: team ? teamOpts : partOpts },
+              ...(team ? [{ name: 'squad', label: 'Team members', type: 'textarea' as const, hint: 'Names of the runners or pullers' }] : []),
               { name: 'status', label: 'Status', type: 'select', required: true, default: 'registered', options: ['registered', 'withdrawn', 'disqualified'].map((v) => ({ value: v, label: titleCase(v) })) }]}
-            columns={[{ key: 'w', header: team ? 'Team' : 'Participant', cell: (r) => name(r, 'team_id', 'participant_id') }, { key: 's', header: 'Status', cell: (r) => <StatusBadge status={r.status as string} /> }]}
+            columns={[{ key: 'w', header: team ? 'Team' : 'Participant', cell: (r) => <div>{name(r, 'team_id', 'participant_id')}{r.squad ? <p className="text-xs whitespace-pre-line text-stone-500">{r.squad as string}</p> : null}</div> }, { key: 's', header: 'Status', cell: (r) => <StatusBadge status={r.status as string} /> }]}
             emptyText={team ? 'Add teams under the Teams tab first.' : 'Register participants under the Participants tab first.'} />
         </TabsContent>
+        <TabsContent value="race"><RaceTab gameId={game.id} eventId={ev.id} canManage={canManage} nameOf={(e) => name(e as unknown as R, 'team_id', 'participant_id')} /></TabsContent>
         <TabsContent value="fixtures">
           <SimpleCrud table="matches" title="Match" filter={{ game_id: game.id }} canEdit={canManage} order="scheduled_at"
             fields={[{ name: 'round', label: 'Round', hint: 'e.g. Heat 1, Semi-final, Final' },
@@ -285,7 +307,7 @@ function GameDialog({ game, ev, canManage, teamOpts, partOpts, onClose }: { game
             <Dialog open onOpenChange={(o) => !o && setPlacing(false)} title="Record placing" footer={<><Button variant="outline" onClick={() => setPlacing(false)}>Cancel</Button><Button form="place-form" loading={record.isPending}>Save</Button></>}>
               <form id="place-form" className="space-y-3" onSubmit={(e) => { e.preventDefault(); record.mutate(Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>) }}>
                 <Field label="Place" required><Select name="place">{[1, 2, 3, 4, 5, 6].map((n) => <option key={n} value={n}>{n}</option>)}</Select></Field>
-                <Field label={team ? 'Team' : 'Participant'} required><Select name="who" required>{(team ? teamOpts : partOpts).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</Select></Field>
+                <Field label={team ? 'Team' : 'Participant'} required><Select name="who" required>{whoOpts.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</Select></Field>
                 <Field label="Score / time"><Input name="score" /></Field>
                 <Field label="Prize"><Input name="prize" defaultValue={game.prize_details ?? ''} /></Field>
               </form>
@@ -304,9 +326,10 @@ function PointsTable({ eventId }: { eventId: string }) {
     { key: 'r', header: '#', cell: (p) => <b>{(q.data ?? []).indexOf(p) + 1}</b> },
     { key: 't', header: 'Team / house', cell: (p) => <span className="flex items-center gap-2">{p.colour && <span className="size-3 rounded-full" style={{ background: p.colour }} />}<b>{p.team_name}</b></span> },
     { key: 'g', header: '1st', cell: (p) => p.golds }, { key: 's', header: '2nd', cell: (p) => p.silvers }, { key: 'b', header: '3rd', cell: (p) => p.bronzes },
+    { key: 'tp', header: 'Taking part', cell: (p) => p.participation },
     { key: 'p', header: 'Points', className: 'text-right', cell: (p) => <span className="num text-base font-semibold">{p.points}</span> },
   ]
-  return <Card><CardHeader title="Points table" description="Calculated from team results in every game" /><DataTable rows={q.data} columns={cols} loading={q.isLoading} rowKey={(p) => p.team_id} empty={<EmptyState icon={Trophy} title="No team results yet" />} /></Card>
+  return <Card><CardHeader title="Points table" description="Team results, wins by each member, and points for taking part" /><DataTable rows={q.data} columns={cols} loading={q.isLoading} rowKey={(p) => p.team_id} empty={<EmptyState icon={Trophy} title="No team results yet" />} /></Card>
 }
 
 function EventReports({ ev }: { ev: EventRow }) {

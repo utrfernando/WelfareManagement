@@ -835,4 +835,87 @@ await step('an event can ask its own sign-up questions, hide guests and close by
   await rejects(signUp('Late Person', { gender: 'Female', joined: '2023-02-02' }), /closed/)
 })
 
+await step('sports meet: houses, limits, heats, and individual wins count for the house', async () => {
+  const cat = (await db.query(`select id from event_categories where kind = 'sports' limit 1`)).rows[0].id
+  const mk = async (name) => (await db.query(`insert into events (name, category_id, start_date, end_date, is_public) values ($1, $2, current_date + 60, current_date + 60, true) returning id`, [name, cat])).rows[0].id
+  const ev = await mk('Sports Meet')
+  await rejects(as(X, `select setup_sports_meet($1, 'six', 3, true)`, [ev]))                 // needs event management
+  const setup = await one(SA, `select setup_sports_meet($1, 'six', 3, true)`, [ev])
+  assert.deepEqual(setup, { houses: 6, games_added: 23 })
+  assert.equal((await one(SA, `select setup_sports_meet($1, null, 3, true)`, [ev])).games_added, 0)   // running it again adds nothing
+  assert.equal((await db.query(`select to_char(scheduled_at at time zone 'Asia/Colombo', 'HH24:MI') t from event_games where event_id = $1 and name = '100 m (men)'`, [ev])).rows[0].t, '08:30')
+
+  // the proposal's own example: 10437 ends in 37, 37 / 6 leaves 1, so House 2
+  const people = Array.from({ length: 24 }, (_, i) => ({ full_name: `Runner ${i}`, employee_no: String(10400 + i), gender: 'Male', property: i % 2 ? 'Uga Bay' : 'jungle beach' }))
+  const imp = await one(SA, `select import_participants($1, $2::jsonb)`, [ev, JSON.stringify([...people,
+    { full_name: 'Example Person', employee_no: '10437', gender: 'F' }, { full_name: 'Example Again', employee_no: '10437' },
+    { full_name: 'Lost Person', employee_no: '1', property: 'Uga Nowhere' }, { full_name: 'No Number' }])])
+  assert.equal(imp.imported, 26); assert.equal(imp.without_house, 1)
+  assert.deepEqual(imp.errors.map((e) => e.row), [26, 27])
+  const ppl = (await db.query(`select p.id, p.full_name, t.house_no, t.id team from participants p left join teams t on t.id = p.team_id where p.event_id = $1`, [ev])).rows
+  const who = (n) => ppl.find((p) => p.full_name === n)
+  assert.equal(who('Example Person').house_no, 2)
+  assert.equal(who('Runner 0').house_no, 1); assert.equal(who('Runner 5').house_no, 6)
+  await rejects(as(SA, `select setup_sports_meet($1, 'four', 3, false)`, [ev]), /cannot be replaced/)
+
+  const game = async (n) => (await db.query(`select id from event_games where event_id = $1 and name = $2`, [ev, n])).rows[0].id
+  const enter = (g, p) => as(SA, `insert into competition_entries (game_id, participant_id) values ($1, $2) returning id`, [g, p.id])
+  const g100 = await game('100 m (men)')
+  for (let i = 0; i < 18; i++) await enter(g100, who(`Runner ${i}`))                         // 3 per house, 6 houses
+  await rejects(enter(g100, who('Runner 18')), /House 1 already has 3 entries/)
+  await rejects(enter(g100, who('Example Person')), /only for men/)
+  await rejects(enter(await game('Long jump (men)'), who('No Number')), /no house/)
+  for (const n of ['200 m (men)', '400 m (men)']) await enter(await game(n), who('Runner 0'))
+  await rejects(enter(await game('800 m (men)'), who('Runner 0')), /already in 3 individual events/)
+  await enter(await game('Sack race'), who('Runner 0'))                                       // fun events do not count
+  const other = await mk('Another Meet')
+  await as(SA, `select setup_sports_meet($1, 'property', null, true)`, [other])
+  const og = (await db.query(`select id from event_games where event_id = $1 and name = 'Sack race'`, [other])).rows[0].id
+  await rejects(enter(og, who('Runner 1')), /not registered for this event/)
+  const v = await one(SA, `select import_participants($1, '[{"full_name":"Villa One","property":"Uga Riva"},{"full_name":"Bay One","property":"The Bay"}]'::jsonb)`, [other])
+  assert.equal(v.without_house, 0)
+  assert.deepEqual((await db.query(`select t.name from participants p join teams t on t.id = p.team_id where p.event_id = $1 order by 1`, [other])).rows.map((r) => r.name), ['Uga Bay', 'Uga Villas'])
+
+  // heats: 18 runners in 8 lanes make 3 heats of 6, one runner from each house in every heat
+  const pts = async (h) => Number((await as(SA, `select points from event_points_table where event_id = $1 and team_name = $2`, [ev, h]))[0].points)
+  assert.equal(await pts('House 1'), 0)
+  assert.deepEqual(await one(SA, `select draw_heats($1, 8)`, [g100]), { entries: 18, heats: 3 })
+  const spread = (await db.query(`select l.heat_no, count(*)::int n, count(distinct p.team_id)::int h from race_lanes l join competition_entries e on e.id = l.entry_id join participants p on p.id = e.participant_id where l.game_id = $1 group by 1 order by 1`, [g100])).rows
+  assert.deepEqual(spread.map((r) => [r.n, r.h]), [[6, 6], [6, 6], [6, 6]])
+  await rejects(as(SA, `select draw_final($1, 8)`, [g100]), /Heat 1 has no times/)
+  const lanes = async (round) => (await db.query(`select l.id, l.lane, p.full_name from race_lanes l join competition_entries e on e.id = l.entry_id join participants p on p.id = e.participant_id where l.game_id = $1 and l.round = $2`, [g100, round])).rows
+  const time = (rows, add) => JSON.stringify(rows.map((r) => ({ id: r.id, seconds: add + Number(r.full_name.split(' ')[1]) / 10 })))
+  await rejects(as(X, `select record_times($1, $2::jsonb)`, [g100, time(await lanes('heat'), 12)]))
+  await rejects(as(SA, `update race_lanes set seconds = 1 where game_id = $1`, [g100]), /permission denied/)
+  await as(SA, `select record_times($1, $2::jsonb)`, [g100, time(await lanes('heat'), 12)])
+  await rejects(as(SA, `select draw_heats($1, 8)`, [g100]), /already recorded/)
+  assert.equal(await one(SA, `select draw_final($1, 8)`, [g100]), 8)
+  const final = await lanes('final')
+  assert.deepEqual(final.map((r) => r.full_name).sort(), Array.from({ length: 8 }, (_, i) => `Runner ${i}`))
+  assert.equal(final.find((r) => r.full_name === 'Runner 0').lane, 4)
+  await rejects(as(SA, `select finish_race($1)`, [g100]), /Enter the times/)
+  await as(SA, `select record_times($1, $2::jsonb)`, [g100, time(final, 11.5)])
+  assert.equal(await one(SA, `select finish_race($1)`, [g100]), 8)
+  await rejects(as(SA, `select finish_race($1)`, [g100]), /already recorded/)
+  // 1st 5, 2nd 3, 3rd 1, plus 1 for each house that entered (once, not once per runner)
+  assert.deepEqual([await pts('House 1'), await pts('House 2'), await pts('House 3'), await pts('House 4')], [6, 4, 2, 1])
+
+  // a team event adds to the same total, and the public scoreboard agrees
+  const relay = await game('4 x 100 m relay (men)')
+  await as(SA, `insert into competition_entries (game_id, team_id, squad) values ($1, $2, 'A, B, C, D')`, [relay, who('Runner 3').team])
+  await as(SA, `select record_result($1, 1, $2, null, '52.10 s', null, null)`, [relay, who('Runner 3').team])
+  await rejects(as(SA, `select record_result($1, 2, $2, null, null, null, null)`, [relay, who('Runner 3').team]), /already has a place/)
+  const pub = await as(null, `select team_name, points, golds, participation from public_event_standings where event_id = $1 order by points desc`, [ev])
+  assert.equal(pub.length, 6)
+  assert.deepEqual([pub[0].team_name, Number(pub[0].points), pub[0].golds, Number(pub[0].participation)], ['House 4', 12, 1, 2])
+  const win = (await as(null, `select winner, house, score from public_event_results where event_id = $1 and place = 1 and game = '100 m (men)'`, [ev]))[0]
+  assert.deepEqual(win, { winner: 'Runner 0', house: 'House 1', score: '11.50 s' })
+
+  // next year's copy keeps the houses and limits but no people or results
+  const copy = await one(SA, `select duplicate_event($1, 'Next Meet', current_date + 400, current_date + 400)`, [ev])
+  const c = (await db.query(`select house_rule, max_individual_entries m, (select count(*)::int from teams where event_id = e.id and house_no is not null) h,
+    (select entries_per_house from event_games where event_id = e.id and name = '100 m (men)') ph from events e where id = $1`, [copy])).rows[0]
+  assert.deepEqual(c, { house_rule: 'number', m: 3, h: 6, ph: 3 })
+})
+
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`)

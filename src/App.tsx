@@ -23,6 +23,7 @@ const L = (f: () => Promise<{ default: React.ComponentType }>) => lazy(() => f()
 const Home = L(() => import('@/pages/public/Home'))
 const PublicEvents = L(() => import('@/pages/public/Events'))
 const EventPage = L(() => import('@/pages/public/EventPage'))
+const Scoreboard = L(() => import('@/pages/public/Scoreboard'))
 const CommitteePage = L(() => import('@/pages/public/Committee'))
 const PropertyPage = L(() => import('@/pages/public/PropertyPage'))
 const Shop = L(() => import('@/pages/public/Shop'))
@@ -114,6 +115,7 @@ export default function App() {
           <Route path="contact" element={<Contact />} />
         </Route>
 
+        <Route path="scoreboard/:slug" element={<Scoreboard />} />
         <Route path="admin/login" element={<Login />} />
         <Route path="admin/reset-password" element={<ResetPassword />} />
         <Route path="admin" element={<RequireStaff><AdminLayout /></RequireStaff>}>

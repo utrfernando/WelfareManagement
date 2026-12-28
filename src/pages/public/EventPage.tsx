@@ -12,7 +12,7 @@ import { usePublicEvent, usePublicProperties, type PublicEvent } from './shared'
 
 type Photo = { id: string; url: string; caption: string | null; sort_order: number }
 type Standing = { team_id: string; team_name: string; colour: string | null; points: number; golds: number; silvers: number; bronzes: number }
-type Result = { game_id: string; game: string; sort_order: number; place: number; winner: string; colour: string | null; score: string | null }
+type Result = { game_id: string; game: string; sort_order: number; place: number; winner: string; colour: string | null; score: string | null; house?: string | null }
 
 export default function EventPage() {
   const { slug } = useParams()
@@ -57,7 +57,7 @@ export default function EventPage() {
       <section className="mx-auto grid max-w-7xl gap-10 px-4 py-12 sm:px-8 lg:grid-cols-[1.6fr_1fr]">
         <div className="space-y-12">
           {e.description && <p className="max-w-3xl text-lg leading-relaxed whitespace-pre-line text-stone-700">{e.description}</p>}
-          <Results eventId={e.id} />
+          <Results eventId={e.id} live={e.status === 'ongoing'} slug={e.slug} />
           <Gallery eventId={e.id} />
         </div>
         <aside>{e.rsvp_open ? <RsvpForm e={e} /> : upcoming ? <div className="rounded-[24px] bg-white p-7 text-stone-600">Sign-ups for this event are handled by your welfare committee.</div> : null}</aside>
@@ -150,18 +150,20 @@ function RsvpForm({ e }: { e: PublicEvent }) {
   )
 }
 
-function Results({ eventId }: { eventId: string }) {
-  const standings = useQuery({ queryKey: ['public-standings', eventId], queryFn: async () =>
+function Results({ eventId, live, slug }: { eventId: string; live: boolean; slug: string }) {
+  const refetchInterval = live ? 15_000 : false as const   // follow the scores on the day
+  const standings = useQuery({ refetchInterval, queryKey: ['public-standings', eventId], queryFn: async () =>
     unwrap(await supabase.from('public_event_standings').select('*').eq('event_id', eventId).order('points', { ascending: false })) as Standing[] })
-  const results = useQuery({ queryKey: ['public-results', eventId], queryFn: async () =>
+  const results = useQuery({ refetchInterval, queryKey: ['public-results', eventId], queryFn: async () =>
     unwrap(await supabase.from('public_event_results').select('*').eq('event_id', eventId).order('sort_order').order('game').order('place')) as Result[] })
-  const s = standings.data ?? [], r = results.data ?? []
+  const s = (standings.data ?? []).some((x) => Number(x.points) > 0) ? standings.data! : [], r = results.data ?? []
   if (!s.length && !r.length) return null
   const games = [...new Map(r.map((x) => [x.game_id, x.game])).entries()]
   const max = Math.max(1, ...s.map((x) => Number(x.points)))
   return (
     <div>
       <h2 className="flex items-center gap-2 font-display text-3xl font-extrabold text-ink"><Trophy className="size-7 text-gold-500" />Results</h2>
+      {!!s.length && <Link to={`/scoreboard/${slug}`} className="mt-2 inline-block text-sm font-semibold text-brand-700 hover:underline">Open the big-screen scoreboard</Link>}
       {!!s.length && (
         <div className="mt-6 space-y-3 rounded-[24px] bg-white p-6">
           <p className="text-sm font-semibold text-stone-500">Points table</p>
@@ -187,7 +189,7 @@ function Results({ eventId }: { eventId: string }) {
                 {r.filter((x) => x.game_id === id).map((x) => (
                   <li key={x.place + x.winner} className="flex items-center gap-2 text-sm">
                     <Medal className={`size-4 ${x.place === 1 ? 'text-gold-500' : x.place === 2 ? 'text-stone-400' : 'text-amber-700'}`} />
-                    <span className="font-medium text-ink">{x.winner}</span>{x.score && <span className="text-stone-500">· {x.score}</span>}
+                    <span className="font-medium text-ink">{x.winner}</span>{x.house && <span className="text-stone-500">· {x.house}</span>}{x.score && <span className="text-stone-500">· {x.score}</span>}
                   </li>
                 ))}
               </ol>
