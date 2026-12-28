@@ -10,6 +10,7 @@ import { exportExcel, exportPdf } from '@/lib/export'
 import { EVENT_PERMISSIONS } from '@/lib/permissions'
 import { Badge, Button, Card, CardBody, CardHeader, DataTable, Dialog, Dropdown, EmptyState, Field, Input, LoadingBlock, PageHeader, Select, StatCard, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger, type Column } from '@/components/ui'
 import { SimpleCrud } from '@/components/SimpleCrud'
+import { EventBudget } from '@/components/EventBudget'
 import { EventPhotos, EventSignups } from '@/components/EventPublic'
 import { WatermarkDesigner } from '@/components/WatermarkDesigner'
 import { CertificatesButton, ParticipantTools, RaceTab, SportsSetupButton } from '@/components/SportsMeet'
@@ -148,12 +149,7 @@ export default function EventDetail() {
               { key: 'c', header: 'Certificate', cell: txt('certificate_no') }]} />
         </TabsContent>
         <TabsContent value="budget">
-          <SimpleCrud table="event_budget_lines" title="Budget line" filter={{ event_id: ev.id }} canEdit={c('manage')}
-            fields={[{ name: 'category', label: 'Category', required: true }, { name: 'amount', label: 'Amount (Rs.)', type: 'number', required: true }, { name: 'description', label: 'Description', type: 'textarea' }]}
-            columns={[{ key: 'c', header: 'Category', cell: (r) => <b>{r.category as string}</b> }, { key: 'd', header: 'Description', cell: txt('description') },
-              { key: 'a', header: 'Amount', className: 'text-right', cell: (r) => <span className="num">{money(r.amount as number)}</span> }]}
-            toolbar={<span className="text-sm text-stone-500">Allocated budget: <b className="num">{money(ev.allocated_budget)}</b></span>}
-            emptyText="Budget lines are a planning template and are copied when the event is duplicated." />
+          <EventBudget ev={ev} />
         </TabsContent>
         <TabsContent value="reports"><EventReports ev={ev} /></TabsContent>
         <TabsContent value="access"><EventAccessList eventId={ev.id} /></TabsContent>

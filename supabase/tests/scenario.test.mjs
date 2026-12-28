@@ -918,4 +918,51 @@ await step('sports meet: houses, limits, heats, and individual wins count for th
   assert.deepEqual(c, { house_rule: 'number', m: 3, h: 6, ph: 3 })
 })
 
+await step('budget lines show planned, spent and waiting, and warn before an approval goes over', async () => {
+  const [boss, ev, other] = [T, awurudu, battle]                                              // T is the Super Admin by now
+  await db.query(`update events set allocated_budget = 200000 where id = $1`, [ev])
+  const line = async (e, name, amount) => (await as(boss, `insert into event_budget_lines (event_id, category, amount) values ($1, $2, $3) returning id`, [e, name, amount]))[0].id
+  const lunch = await line(ev, 'Test lunch', 10000), tents = await line(ev, 'Test tents', 5000), foreign = await line(other, 'Test cones', 100)
+  const expCat = await cat('expense')
+  const spend = (uid, amount, budget_line_id) => one(uid, `select submit_expense($1::jsonb)`, [JSON.stringify({ category_id: expCat, event_id: ev, amount, budget_line_id, expense_date: today,
+    description: 'Budget test', vendor: crypto.randomUUID(), payment_method: 'cash', idempotency_key: crypto.randomUUID() })])
+  const approve = async (id) => { await as(boss, `select review_expense($1,'reviewed','ok')`, [id]); await as(boss, `select approve_expense($1,'approved','ok')`, [id]) }
+  const row = async (id) => { const r = (await as(boss, `select * from event_budget_status($1)`, [ev])).find((x) => x.line_id === id); return r && [Number(r.planned), Number(r.spent), Number(r.waiting)] }
+  const check = (id) => one(boss, `select expense_budget_check($1)`, [id])
+  const loose = (await row(null)) ?? [0, 0, 0]
+  await rejects(spend(boss, 100, foreign), /same event/)
+  const a = await spend(boss, 8000, lunch)
+  assert.deepEqual(await row(lunch), [10000, 0, 8000])
+  assert.equal(Number((await check(a)).line_over), 0)
+  await approve(a)
+  assert.deepEqual(await row(lunch), [10000, 8000, 0])
+  const b = await spend(boss, 3500, null)
+  assert.equal((await row(null))[2], loose[2] + 3500)
+  assert.equal((await check(b)).line, null); assert.equal((await check(b)).has_lines, true)
+  await as(boss, `select set_expense_budget_line($1, $2)`, [b, lunch])
+  const c = await check(b)
+  assert.deepEqual([c.line, Number(c.line_spent), Number(c.line_over)], ['Test lunch', 8000, 1500])
+  await approve(b)                                                                            // over budget warns, it does not block
+  assert.deepEqual(await row(lunch), [10000, 11500, 0])
+  await rejects(as(boss, `select set_expense_budget_line($1, $2)`, [b, tents]), /already decided/)
+  await rejects(as(boss, `delete from event_budget_lines where id = $1`, [lunch]))              // it has expenses
+  // correcting 3500 to 1000: only the difference is waiting, and the check leaves out the replaced amount
+  const fix = await one(boss, `select submit_correction('expense', $1, '{"amount":"1000"}'::jsonb, 'Wrong amount')`, [b])
+  assert.deepEqual(await row(lunch), [10000, 11500, -2500])
+  assert.equal(Number((await check(fix)).line_over), 0)
+  await approve(fix)
+  assert.deepEqual(await row(lunch), [10000, 9000, 0])
+  const move = await one(boss, `select submit_correction('expense', $1, $2::jsonb, 'Wrong line')`, [fix, JSON.stringify({ budget_line_id: tents })])
+  await approve(move)
+  assert.deepEqual([await row(lunch), await row(tents)], [[10000, 8000, 0], [5000, 1000, 0]])
+  // the whole event over its budget
+  const big = await spend(boss, 500000, tents)
+  assert.ok(Number((await check(big)).event_over) > 0)
+  // people without a finance role on the event see none of this
+  await rejects(as(X, `select * from event_budget_status($1)`, [ev]), /Permission denied/)
+  await rejects(as(X, `select expense_budget_check($1)`, [big]), /Permission denied/)
+  await rejects(as(X, `select set_expense_budget_line($1, null)`, [big]), /Permission denied/)
+  assert.ok(Number((await db.query(`select count(*) from audit_logs where entity_type = 'event_budget_lines'`)).rows[0].count) >= 3)
+})
+
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`)
