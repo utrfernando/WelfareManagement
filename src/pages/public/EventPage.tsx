@@ -38,7 +38,7 @@ export default function EventPage() {
             <div className="absolute inset-0 bg-gradient-to-t from-ink/85 via-ink/30 to-transparent" />
             <div className="relative flex h-full min-h-[320px] flex-col justify-end p-8 sm:p-10">
               <p className="text-sm font-semibold text-gold-400">{e.category}{e.property && <> · <Link to={`/properties/${propertySlug(e.property)}`} className="underline-offset-2 hover:underline">{e.property}</Link></>}</p>
-              <h1 className="mt-2 font-display text-[40px] leading-[0.95] font-extrabold sm:text-[60px]">{e.name}</h1>
+              <h1 className="mt-2 font-display text-[clamp(24px,8.4vw,40px)] leading-[0.95] font-extrabold break-words sm:text-[60px]">{e.name}</h1>
             </div>
           </div>
           <div className="flex flex-col gap-5 rounded-[28px] bg-white p-8">
