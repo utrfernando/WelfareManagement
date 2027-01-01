@@ -9,9 +9,9 @@
 // Settings (Vercel > Project > Settings > Environment Variables; never in the code):
 //   MS_TENANT_ID, MS_CLIENT_ID, MS_CLIENT_SECRET   the Microsoft Entra app allowed to send
 //   RECEIPT_FROM                                    the mailbox it sends from
-// The people copied on every receipt are set on the website (System settings > Receipts and invoices).
+// Who is copied, whether it sends automatically and the wording are set on the website (System settings > Payment emails).
 // Until all four are set, nothing is sent and the website carries on as before.
-import { buildInvoice, copyTo } from '../src/lib/receiptDoc.js'
+import { buildInvoice, copyTo, emailText } from '../src/lib/receiptDoc.js'
 
 export const config = { maxDuration: 30 }
 
@@ -20,7 +20,6 @@ const envKey = (process.env.VITE_SUPABASE_PUBLISHABLE_KEY || '').trim()
 const SUPABASE_URL = /^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(envUrl) ? envUrl : 'https://ifytvyavdxgyiphavsgn.supabase.co'
 const SUPABASE_KEY = envKey.startsWith('sb_publishable_') && envKey !== 'sb_publishable_xxx' ? envKey : 'sb_publishable_CB0e7hd9aORW-O-nwicAAQ_me8VbQxK'
 
-const SIGN_OFF = 'Welfare Society of Uga Resorts'
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 const rs = (v) => `Rs. ${Number(v).toLocaleString('en-LK', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
@@ -38,13 +37,13 @@ async function rpc(auth, fn, args) {
   return data
 }
 
-/** The website's "copy every receipt to" setting; a receipt still goes out if it can't be read. */
-async function copyList(auth) {
+/** The website's payment email settings (who is copied, automatic sending, wording); standard ones if they can't be read. */
+async function mailSettings(auth) {
   try {
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/system_settings?key=eq.receipt_cc&select=value`, { signal: AbortSignal.timeout(8000), headers: { apikey: SUPABASE_KEY, authorization: auth } })
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/system_settings?key=in.(receipt_cc,receipt_email)&select=key,value`, { signal: AbortSignal.timeout(8000), headers: { apikey: SUPABASE_KEY, authorization: auth } })
     if (!res.ok) throw new Error(String(res.status))
-    return (await res.json())[0]?.value
-  } catch (e) { console.error('send-receipt: could not read receipt_cc:', e.message); return '' }
+    return Object.fromEntries((await res.json()).map((s) => [s.key, s.value]))
+  } catch (e) { console.error('send-receipt: could not read the email settings:', e.message); return {} }
 }
 
 /** The order's invoice number and date; the number is assigned now if it has none yet, and kept after that. */
@@ -78,20 +77,20 @@ async function sendMail(env, token, message) {
   throw mailError('The email could not be sent. Try again later.', code ?? res.status)
 }
 
-export function emailHtml(r) {
+export function emailHtml(r, text = emailText()) {
+  const para = (s) => esc(s).replace(/\r?\n/g, '<br>')
   const row = (k, v) => v ? `<tr><td style="padding:7px 16px 7px 0;color:#6b6f6c;white-space:nowrap;vertical-align:top">${esc(k)}</td><td style="padding:7px 0;color:#0d0f0e;font-weight:600">${v}</td></tr>` : ''
   const items = r.items.map((i) => `${esc([i.name, i.size && `Size ${i.size}`, i.colour].filter(Boolean).join(' · '))} × ${Number(i.qty)}`).join('<br>')
   return `<div style="background:#f6f7f5;padding:24px 12px;font-family:Segoe UI,Arial,sans-serif;font-size:14px;line-height:1.5;color:#0d0f0e">
 <table role="presentation" align="center" cellpadding="0" cellspacing="0" style="width:100%;max-width:560px;background:#ffffff;border-top:5px solid #f9c22e">
 <tr><td style="padding:28px 28px 8px">
 <p style="margin:0 0 16px">Dear ${esc(r.customer)},</p>
-<p style="margin:0 0 20px">Thank you for your purchase. We have received your payment, and your paid invoice is attached.</p>
+<p style="margin:0 0 20px">${para(text.intro)}</p>
 <div style="background:#0f7745;color:#ffffff;padding:14px 18px;margin:0 0 16px"><span style="font-size:12px">Amount received</span><br><span style="font-size:24px;font-weight:700">${esc(rs(r.amount))}</span></div>
 <table role="presentation" cellpadding="0" cellspacing="0" style="font-size:14px">
 ${row('Invoice no', esc(r.invoice_no))}${row('Receipt no', esc(r.receipt_no))}${row('Order no', esc(r.order_no))}${row('Date paid', esc(day(r.paid_at, 'long')))}${row('Item', items)}${row('Payment method', esc(title(r.method)))}${row('Received by', esc(r.received_by))}
 </table>
-<p style="margin:20px 0 0">Please keep this invoice for your records.</p>
-<p style="margin:16px 0 20px">Thank you for supporting staff welfare.<br><strong>${SIGN_OFF}</strong></p>
+<p style="margin:20px 0 20px">${para(text.closing)}<br><strong>${esc(text.sign_off)}</strong></p>
 </td></tr>
 <tr><td style="padding:14px 28px;border-top:1px solid #e4e6e3;color:#6b6f6c;font-size:12px">This is an automatic email. If any detail is incorrect, please reply to it.</td></tr>
 </table></div>`
@@ -111,6 +110,9 @@ export async function POST(request) {
   const body = await request.json().catch(() => null)
   if (!UUID.test(body?.order_id ?? '')) return reply(400, { error: 'Order not found' })
 
+  const mail = await mailSettings(auth)
+  if (body.resend !== true && mail.receipt_email?.auto === false) return reply(200, { off: true })
+
   let r
   try {
     r = await rpc(auth, 'claim_receipt_email', { p_order: body.order_id, p_resend: body.resend === true, p_email: typeof body.email === 'string' ? body.email : null })
@@ -126,9 +128,9 @@ export async function POST(request) {
       items: r.items.map((i) => ({ name: i.name, detail: [i.size && `Size ${i.size}`, i.colour].filter(Boolean).join(' · ') || undefined, qty: i.qty, unit: Number(i.unit), total: Number(i.total) })) })
     await sendMail(env, await graphToken(env), {
       subject: `Invoice ${r.invoice_no} (paid) | Order ${r.order_no}`,
-      body: { contentType: 'HTML', content: emailHtml(r) },
+      body: { contentType: 'HTML', content: emailHtml(r, emailText(mail.receipt_email)) },
       toRecipients: [{ emailAddress: { address: r.email, name: r.customer } }],
-      ccRecipients: copyTo(await copyList(auth), r.email).map((address) => ({ emailAddress: { address } })),
+      ccRecipients: copyTo(mail.receipt_cc, r.email).map((address) => ({ emailAddress: { address } })),
       attachments: [{ '@odata.type': '#microsoft.graph.fileAttachment', name: `invoice-${r.invoice_no}.pdf`, contentType: 'application/pdf', contentBytes: Buffer.from(pdf.output('arraybuffer')).toString('base64') }],
     })
   } catch (e) {

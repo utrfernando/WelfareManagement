@@ -6,6 +6,7 @@ import { useAuth } from '@/lib/auth'
 import { rpc, supabase, unwrap } from '@/lib/supabase'
 import { useAction, useSettings } from '@/lib/hooks'
 import { Button, Card, CardBody, CardHeader, Checkbox, Dialog, Field, Input, Notice, PageHeader, Select, StatusBadge, Textarea } from '@/components/ui'
+import { EmailSettings } from '@/components/emailSettings'
 import { errMsg, fmtDateTime } from '@/lib/utils'
 
 export default function Settings() {
@@ -19,7 +20,7 @@ export default function Settings() {
   function submit(e: React.FormEvent<HTMLFormElement>, build: (f: FormData) => [string, unknown][]) { e.preventDefault(); save.mutate(build(new FormData(e.currentTarget))) }
   return (
     <div className="space-y-6">
-      <PageHeader title="System settings" description={editable ? undefined : 'Read only: you need System Settings → Edit to change these.'} />
+      <PageHeader title="System settings" description={editable ? undefined : 'Read only: you need System Settings → Edit to change these. Administrators can change the payment emails.'} />
       <SuperAdminTransfer />
       <div className="grid gap-6 lg:grid-cols-2">
         <Card><CardHeader title="Organisation & website" />
@@ -60,14 +61,7 @@ export default function Settings() {
             </fieldset>
           </form></CardBody>
         </Card>
-        <Card><CardHeader title="Receipts and invoices" description="Copied (CC) on every payment email sent to a buyer" />
-          <CardBody><form className="space-y-3" onSubmit={(e) => submit(e, (f) => [['receipt_cc', String(f.get('receipt_cc')).split(/[,;\s]+/).filter(Boolean).join(', ')]])}>
-            <fieldset disabled={!editable} className="space-y-3">
-              <Field label="Copy every email to" hint="Email addresses separated by commas. Leave empty to copy nobody. Buyers can see these."><Input name="receipt_cc" defaultValue={d.receipt_cc ?? ''} /></Field>
-              {editable && <Button loading={save.isPending}>Save</Button>}
-            </fieldset>
-          </form></CardBody>
-        </Card>
+        <EmailSettings cc={d.receipt_cc} email={d.receipt_email} />
         {isSuperAdmin && <EventCategories />}
       </div>
     </div>

@@ -13,5 +13,7 @@ export type InvoiceData = { orgName: string; invoiceNo: string; orderNo: string;
 export function buildInvoice(r: InvoiceData): Promise<jsPDF>
 /** Addresses to copy from the receipt_cc setting, without repeats, bad entries or the buyer. */
 export function copyTo(list: unknown, buyer: string): string[]
+/** Wording of the payment email from the receipt_email setting, with the standard text for empty parts. */
+export function emailText(v: unknown): { intro: string; closing: string; sign_off: string }
 /** Writes text so none of it is lost (shrinks, then wraps at 9 pt spacing); returns the number of lines. */
 export function fitText(doc: jsPDF, text: string, x: number, y: number, width: number, size: number, style?: 'normal' | 'bold', min?: number): number

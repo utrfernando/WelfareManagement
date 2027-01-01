@@ -19,6 +19,13 @@ function measure(doc, text, width, size, style, min = size - 1.5) {
 /** The people copied on every receipt (setting receipt_cc): each once, and never the buyer a second time. */
 export const copyTo = (list, buyer) => [...new Set(String(list ?? '').toLowerCase().split(/[,;\s]+/))].filter((a) => /^[^@\s<>"]+@[^@\s<>"]+\.[^@\s<>"]+$/.test(a) && a !== buyer.toLowerCase())
 
+/** The wording of the payment email (setting receipt_email); an empty part falls back to the standard text. */
+export const emailText = (v) => ({
+  intro: v?.intro || 'Thank you for your purchase. We have received your payment, and your paid invoice is attached.',
+  closing: v?.closing || 'Please keep this invoice for your records.\n\nThank you for supporting staff welfare.',
+  sign_off: v?.sign_off || 'Welfare Society of Uga Resorts',
+})
+
 /** Draws both copies of the receipt and returns the jsPDF document. */
 export async function buildReceipt(r) {
   const { jsPDF } = await import('jspdf')

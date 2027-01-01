@@ -1003,4 +1003,23 @@ await step('the people copied on receipts are set by administrators and hidden f
   assert.equal((await as(null, `select value from system_settings where key = 'receipt_cc'`)).length, 0)
 })
 
+await step('administrators manage the payment emails on the website, and nothing else in the settings', async () => {
+  const save = (uid, cc, auto = true, intro = '', sign = '') => as(uid, `select update_email_settings($1, $2, $3, '', $4)`, [cc, auto, intro, sign])
+  const A = await one(T, `select admin_create_user('mailadmin@test.lk','Mail-pass-2026!','Mail Admin','mailadmin',null,$1,null,false,$2)`, [await roleId('admin'), RIVA])
+  await db.query(`update users set all_properties = true where id = $1`, [A])
+  await save(A, ' One@test.lk; two@test.lk, one@test.lk ', false, '  Hello  ', 'The team')
+  assert.equal(await one(T, `select value #>> '{}' from system_settings where key = 'receipt_cc'`), 'one@test.lk, two@test.lk')
+  assert.deepEqual(await one(T, `select value from system_settings where key = 'receipt_email'`), { auto: false, intro: 'Hello', closing: '', sign_off: 'The team' })
+  await rejects(save(A, 'one@test.lk, nonsense'), /Not a valid email address: nonsense/)
+  await rejects(save(A, Array.from({ length: 11 }, (_, i) => `p${i}@test.lk`).join(',')), /At most 10/)
+  await rejects(save(A, '', true, 'x'.repeat(501)), /too long/)
+  await rejects(as(A, `select update_setting('receipt_cc', '""')`), /Permission denied/)
+  await rejects(save(X, ''), /only administrators/)
+  await rejects(save(RA, ''), /every property/)
+  await rejects(save(null, ''), /permission denied/i)
+  assert.equal((await as(null, `select value from system_settings where key = 'receipt_email'`)).length, 0)
+  await save(T, '')
+  assert.equal(await one(T, `select value #>> '{}' from system_settings where key = 'receipt_cc'`), '')
+})
+
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`)

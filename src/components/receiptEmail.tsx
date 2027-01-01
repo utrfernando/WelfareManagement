@@ -6,29 +6,31 @@ import { useQuery } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { Button, Dialog, Field, Input } from '@/components/ui'
 import { useAction } from '@/lib/hooks'
-import { copyTo } from '@/lib/receiptDoc.js'
+import { copyTo, emailText } from '@/lib/receiptDoc.js'
 import { loadDocOrder, printInvoice, verifiedPayment } from '@/lib/salesDocs'
 import { supabase } from '@/lib/supabase'
 import { fmtDate, money } from '@/lib/utils'
 
 /** Downloads the paid invoice (issuing its number if it has none yet) and opens a ready-written email
     to the buyer in Outlook on the web. A web page cannot attach the file itself. */
-export async function openInOutlook(orderId: string, opts: { org: string; seller?: string | null; cc?: unknown }) {
+type MailOpts = { org: string; seller?: string | null; cc?: unknown; text?: unknown }
+export async function openInOutlook(orderId: string, opts: MailOpts) {
   // the tab must open straight from the click, or the browser blocks it as a pop-up
   const tab = window.open('about:blank', '_blank')
   if (!tab) throw new Error('Your browser blocked the Outlook tab. Allow pop-ups for this site, then try again.')
   tab.opener = null
   try { await composeInvoice(tab, orderId, opts) } catch (e) { tab.close(); throw e }
 }
-async function composeInvoice(tab: Window, orderId: string, opts: { org: string; seller?: string | null; cc?: unknown }) {
+async function composeInvoice(tab: Window, orderId: string, opts: MailOpts) {
   const o = await loadDocOrder(orderId)
   const p = verifiedPayment(o)
   if (!p) throw new Error('No payment has been recorded for this order yet')
   const invoiceNo = await printInvoice(o, opts.org, opts.seller)
   const items = o.order_items.map((i) => `${[i.product_name, i.size && `Size ${i.size}`, i.colour].filter(Boolean).join(' · ')} x ${i.qty}`).join(', ')
-  const body = [`Dear ${o.customer_name},`, '', 'Thank you for your purchase. We have received your payment, and your paid invoice is attached.', '',
+  const text = emailText(opts.text)
+  const body = [`Dear ${o.customer_name},`, '', text.intro, '',
     `Invoice no: ${invoiceNo}`, `Receipt no: ${p.receipt_no}`, `Order no: ${o.order_no}`, `Date paid: ${fmtDate(p.collected_at ?? p.verified_at)}`, `Item: ${items}`, `Amount received: ${money(p.amount)}`, '',
-    'Please keep this invoice for your records.', '', 'Thank you for supporting staff welfare.', '', 'Welfare Society of Uga Resorts'].join('\r\n')
+    text.closing, '', text.sign_off].join('\n').replace(/\r?\n/g, '\r\n')
   const cc = copyTo(opts.cc, o.customer_email)
   const fields = { cc: cc.join(','), subject: `Invoice ${invoiceNo} (paid) | Order ${o.order_no}`, body }
   const mailto = `mailto:${encodeURIComponent(o.customer_email)}?${Object.entries(fields).filter(([, v]) => v).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&')}`
