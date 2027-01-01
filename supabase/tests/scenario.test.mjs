@@ -706,7 +706,7 @@ await step('every property sees all staff sales (a Head Office project), and can
 await step('stock taken from the stores records which property it is for, and stays Head Office\'s', async () => {
   const v = (await db.query(`select v.id from product_variants v join products p on p.id = v.product_id
     where v.is_active and p.status <> 'archived' and v.stock_qty - public._counter_in_hand(v.id) > 5 limit 1`)).rows[0]
-  const before = Number((await db.query(`select public._counter_in_hand($1) n`, [v.id])).rows[0].n)
+  const before = Number((await db.query(`select public._property_in_hand($1, $2) n`, [v.id, RIVA])).rows[0].n)
   assert.equal(Number(await one(T, `select take_from_stores($1, 3, 'for Riva staff', $2)`, [v.id, RIVA])), before + 3)
   const row = (await db.query(`select property_id, for_property_id from counter_stock_issues where note = 'for Riva staff'`)).rows[0]
   assert.equal(row.for_property_id, RIVA)
@@ -1081,6 +1081,44 @@ await step('a staff sale email can be corrected, alone or on all sales of the bu
   assert.equal((await db.query(`select count(*)::int n from order_status_history where order_id = $1 and status = 'email_corrected'`, [b])).rows[0].n, 1)
   const online = (await db.query(`select id from orders where channel = 'online' limit 1`)).rows[0]
   if (online) await rejects(set(T, online.id, 'x@right.lk'), /belongs to the customer/)
+})
+
+await step('Head Office hand, properties and stores are counted separately (0045)', async () => {
+  const v = (await db.query(`select v.id, v.stock_qty from product_variants v join products p on p.id = v.product_id
+    where v.is_active and p.status <> 'archived' and v.stock_qty - v.reserved_qty > 12 and v.stock_qty - public._counter_in_hand(v.id) > 20 limit 1`)).rows[0]
+  assert.ok(v, 'a product with stock')
+  const cs = async () => (await as(T, `select * from counter_stock()`)).find((r) => r.variant_id === v.id)
+  const adds = (r, stock) => assert.equal(r.in_hand + r.at_properties + r.in_stores, stock)
+  const take = (n, p) => one(T, `select take_from_stores($1, $2, 'split test', $3)`, [v.id, n, p])
+  const hand0 = (await cs())?.in_hand ?? 0
+  if (hand0 !== 0) await take(-hand0, HO)
+  const a = await cs() ?? { in_hand: 0, at_properties: 0, in_stores: v.stock_qty }
+  const riva = Number((await db.query(`select public._property_in_hand($1, $2) n`, [v.id, RIVA])).rows[0].n)
+  if (riva < 0) await take(-riva, RIVA)
+  const base = (await cs()) ?? a
+  await take(4, RIVA)                                                              // sent to a property: off the stores, not in our hand
+  const b = await cs(); adds(b, v.stock_qty)
+  assert.deepEqual([b.in_hand, b.at_properties - base.at_properties, base.in_stores - b.in_stores], [0, 4, 4])
+  await rejects(take(-1, HO), /only have 0 in hand/)
+  const has = Math.max(riva, 0) + 4
+  await rejects(take(-(has + 1), RIVA), /only has \d+ to return/)
+  // Head Office hands a Riva buyer's order over from Riva's batch, then from its own hand, and never beyond both
+  const sell = (qty) => one(T, `select create_staff_sale($1::jsonb)`, [JSON.stringify({ customer: { full_name: 'Split Buyer', email: 'split@riva.lk' }, items: [{ variant_id: v.id, qty }], buyer_property_id: RIVA, paid: true, handed_over: true })])
+  await rejects(sell(has + 1), /in hand/)
+  assert.equal(await take(2, HO), 2)
+  await sell(has + 1)
+  const c = await cs(); adds(c, v.stock_qty - has - 1)
+  assert.deepEqual([c.in_hand, c.at_properties], [1, base.at_properties - Math.max(riva, 0)])
+  // first run keeps the figure people read as their hand, and takes the properties' batches off the stores; a second run changes nothing
+  await take(3, GHIRI)
+  const old = Number((await db.query(`select public._counter_in_hand($1) n`, [v.id])).rows[0].n)
+  const sql = readFileSync(new URL('../migrations/0045_hand_properties_stores.sql', import.meta.url), 'utf8')
+  await db.exec('drop function public._office_in_hand(uuid)')
+  await db.exec(sql)
+  const d = await cs(); adds(d, v.stock_qty - has - 1)
+  assert.equal(d.in_hand, old)
+  await db.exec(sql)
+  assert.deepEqual(await cs(), d)
 })
 
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`)

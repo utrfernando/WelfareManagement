@@ -20,7 +20,7 @@ type Tab = 'sales' | 'property' | 'sent' | 'pending' | 'profit'
 const TAB_TITLES: Record<Tab, string> = { sales: 'All sales', property: 'By property', sent: 'Stock sent to properties', pending: 'Pending payments by department', profit: 'Profit' }
 type Batch = { id: string; for_property_id: string | null; qty: number; note: string | null; created_at: string }
 const SALE_COLS = `${DOC_ORDER_SELECT}, status, payment_status, legacy_ref, notes`
-type StockRow = { variant_id: string; taken: number; handed: number; in_hand: number; in_stores: number }
+type StockRow = { variant_id: string; taken: number; handed: number; in_hand: number; in_stores: number; at_properties?: number }
 type Variant = { id: string; sku: string; size: string | null; colour: string | null; stock_qty: number; reserved_qty: number; products: { name: string; public_price: number; status: string } }
 
 const qty = (s: Sale) => s.order_items.reduce((n, i) => n + i.qty, 0)
@@ -122,8 +122,11 @@ export default function StaffSales() {
     const sum = (list: Sale[]) => ({ qty: list.reduce((n, s) => n + qty(s), 0), amount: list.reduce((n, s) => n + Number(s.total), 0), count: list.length })
     return { all: sum(all), paid: sum(all.filter(paid)), due: sum(all.filter((s) => !paid(s))), handed: sum(all.filter(handed)) }
   }, [all])
-  const hand = (stock.data ?? []).reduce((a, r) => ({ taken: a.taken + r.taken, handed: a.handed + r.handed, inHand: a.inHand + r.in_hand, stores: a.stores + r.in_stores }), { taken: 0, handed: 0, inHand: 0, stores: 0 })
+  const hand = (stock.data ?? []).reduce((a, r) => ({ taken: a.taken + r.taken, handed: a.handed + r.handed, inHand: a.inHand + r.in_hand, stores: a.stores + r.in_stores, props: a.props + (r.at_properties ?? 0) }), { taken: 0, handed: 0, inHand: 0, stores: 0, props: 0 })
   const waiting = t.all.qty - t.handed.qty // sold but not yet handed over
+  // still needed from the stores: each property's buyers are served from its own batch first, the rest from Head Office's hand
+  const toTake = byProperty.reduce((n, r) => n + Math.max(0, r.qty - r.handed - (r.p.id === props.ho?.id ? 0
+    : Math.max(0, sent.filter((b) => b.for_property_id === r.p.id).reduce((m, b) => m + b.qty, 0) - r.handed))), 0) - Math.max(0, hand.inHand)
   const inHand = (variantId: string) => (ownProp ? propStock.data : stock.data)?.find((r) => r.variant_id === variantId)?.in_hand ?? 0
   const ownInHand = (propStock.data ?? []).reduce((n, r) => n + r.in_hand, 0)
 
@@ -240,8 +243,8 @@ export default function StaffSales() {
         <StatCard label="Collected" value={money(t.paid.amount)} icon={Wallet} tone="gold" hint={`${t.paid.qty} items paid`} />
         <StatCard label="Outstanding" value={money(t.due.amount)} icon={Receipt} tone="red" hint={`${t.due.qty} items · ${t.due.count} people`} />
         <StatCard label={hoStaff ? 'In my hand' : 'With Head Office'} value={stock.error ? '—' : `${hand.inHand} items`} icon={Package} tone="blue"
-          hint={stock.error ? 'Needs the latest database update (RUN_THIS_UPDATE_2.sql)' : <>{hand.taken} taken from stores{received > 0 && ` (${received} sent to properties)`} · {hand.handed} handed over · {hand.stores} in stores
-            {waiting > hand.inHand && <><br /><span className="font-semibold text-red-700">{waiting - hand.inHand} more needed for buyers waiting</span></>}</>} />
+          hint={stock.error ? 'Needs the latest database update (RUN_THIS_UPDATE_2.sql)' : <>{hand.props > 0 && `${hand.props} at properties · `}{hand.stores} in stores · {hand.handed} handed over
+            {toTake > 0 && <><br /><span className="font-semibold text-red-700">{toTake} more needed from the stores for buyers waiting</span></>}</>} />
       </div>}
       {shares.some((s) => !s.paid && all.some((x) => x.id === s.order_id)) && <div className="mb-6 print:hidden"><Notice tone="warn"><b>Owed by sponsors: {money(shares.filter((s) => !s.paid && all.some((x) => x.id === s.order_id)).reduce((n, s) => n + Number(s.amount), 0))}</b>
         {shares.filter((s) => !s.paid && all.some((x) => x.id === s.order_id)).map((s) => <button key={s.order_id} type="button" className="block cursor-pointer text-left underline" onClick={() => nav(`/admin/orders/${s.order_id}`)}>{s.sponsor} owes {money(s.amount)} for {s.customer_name} ({s.order_no})</button>)}</Notice></div>}
@@ -420,6 +423,13 @@ function PendingByDept({ sales, mine, onPay, onInvoice }: { sales: Sale[]; mine:
   )
 }
 
+/** What a property still has from the batches Head Office sent it (0 for Head Office itself). */
+function usePropertyHand(property: string | null, variantId: string) {
+  const q = useQuery({ queryKey: ['counter-stock', 'property', property], enabled: !!property, retry: false,
+    queryFn: () => rpc<{ variant_id: string; received: number; handed: number; in_hand: number }[]>('property_counter_stock', { p_property: property }) })
+  return property ? Math.max(0, q.data?.find((r) => r.variant_id === variantId)?.in_hand ?? 0) : 0
+}
+
 function TakeFromStoresDialog({ variants, stock, inval, onClose, forReady, props, defaultFor, hoId }: { variants: Variant[]; stock: StockRow[]; inval: unknown[][]; onClose: () => void
   forReady: boolean; props: Prop[]; defaultFor: string; hoId: string }) {
   // starts on the property picked in the header (Head Office otherwise)
@@ -432,8 +442,9 @@ function TakeFromStoresDialog({ variants, stock, inval, onClose, forReady, props
   const [giveBack, setGiveBack] = useState(false)
   const [note, setNote] = useState('')
   const row = stock.find((s) => s.variant_id === v)
+  const atProp = usePropertyHand(toProp ? target : null, v)
   const variant = variants.find((x) => x.id === v)
-  const hand = row?.in_hand ?? 0
+  const hand = toProp ? atProp : row?.in_hand ?? 0
   const stores = row?.in_stores ?? variant?.stock_qty ?? 0
   const max = giveBack ? hand : stores
   const save = useAction(() => rpc<number>('take_from_stores', { p_variant: v, p_qty: giveBack ? -n : n, p_note: note, ...(forReady ? { p_for_property: target } : {}) }),
@@ -452,7 +463,7 @@ function TakeFromStoresDialog({ variants, stock, inval, onClose, forReady, props
           </Select>
         </Field>
         <div className="grid grid-cols-2 gap-3 rounded-2xl bg-paper p-4 text-sm sm:col-span-2">
-          <div><p className="text-stone-500">In my hand</p><p className="num font-display text-2xl font-extrabold">{hand}</p></div>
+          <div><p className="text-stone-500">{toProp ? `At ${toName}` : 'In my hand'}</p><p className="num font-display text-2xl font-extrabold">{hand}</p></div>
           <div><p className="text-stone-500">In the stores</p><p className="num font-display text-2xl font-extrabold">{stores}</p></div>
         </div>
         {forReady && <Field label="Sending to" hint="Choose a property to record the batch as given to it. The stock stays Head Office's." className="sm:col-span-2">
@@ -480,7 +491,9 @@ function NewSaleDialog({ variants, known, inHand, onClose, onDone, inval, buyerR
   const [handNow, setHandNow] = useState(true)
   const variant = sellable.find((x) => x.id === v)
   const avail = variant ? variant.stock_qty - variant.reserved_qty : 0
-  const hand = v ? inHand(v) : 0
+  // a property's staff can be served from the batch already at their property
+  const atProp = usePropertyHand(!lockBuyer && buyer && buyer !== hoId ? buyer : null, v)
+  const hand = (v ? Math.max(0, inHand(v)) : 0) + atProp
   const handing = paidNow && handNow
   const short = handing && n > hand
   const people = useMemo(() => { const m = new Map<string, Sale>(); for (const s of known) if (!m.has(s.customer_name.toLowerCase())) m.set(s.customer_name.toLowerCase(), s); return m }, [known])
@@ -525,7 +538,7 @@ function NewSaleDialog({ variants, known, inHand, onClose, onDone, inval, buyerR
         {n > avail && <div className="sm:col-span-2"><Notice tone="warn">Only {avail} unsold. Add stock under Inventory first.</Notice></div>}
         {n <= avail && short && <div className="sm:col-span-2"><Notice tone="warn">{lockBuyer
           ? <>You have {hand} from Head Office still to hand over. Untick “Handed over now”, and hand it over when Head Office sends more.</>
-          : <>You have {hand} in hand. Untick “Handed over now”, or use “Take from stores” first.</>}</Notice></div>}
+          : <>You have {hand - atProp} in hand{atProp > 0 && ` and ${props.find((x) => x.id === buyer)?.name} has ${atProp}`}. Untick “Handed over now”, or use “Take from stores” first.</>}</Notice></div>}
         <div className="flex flex-col gap-2 rounded-2xl bg-paper p-4 sm:col-span-2">
           {can('payments', 'create') && <Checkbox label={<span><b>Paid now</b> in cash</span>} checked={paidNow} onChange={(e) => setPaidNow(e.target.checked)} />}
           {can('orders', 'edit') && <Checkbox label={<span><b>Handed over now</b></span>} checked={paidNow && handNow} disabled={!paidNow} onChange={(e) => setHandNow(e.target.checked)} />}
