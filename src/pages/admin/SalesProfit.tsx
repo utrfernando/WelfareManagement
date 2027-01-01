@@ -87,7 +87,7 @@ export function SalesProfit() {
           <CardHeader title="Stock and cash" description="What was spent on stock and how much has come back." />
           <Lines rows={[
             [`Stock bought (${r.bought.qty} items)`, money(r.bought.cost)],
-            ...(r.donated.qty ? [[`Less: donated, paid by members (${r.donated.qty} items at cost)`, `− ${money(r.donated.cost)}`], ['Cost to recover from sales', money(r.toRecover), 'strong']] as [string, string, 'strong'?][] : []),
+            ...(r.donated.qty ? [[`Less: donated, paid by welfare (${r.donated.qty} items at cost)`, `− ${money(r.donated.cost)}`], ['Cost to recover from sales', money(r.toRecover), 'strong']] as [string, string, 'strong'?][] : []),
             ['Cash collected so far', money(r.cashIn)],
             ['Still owed by buyers', money(r.owed)],
             ...(r.sponsorOwes ? [['Still owed by sponsors (Head Office)', money(r.sponsorOwes)] as [string, string]] : []),

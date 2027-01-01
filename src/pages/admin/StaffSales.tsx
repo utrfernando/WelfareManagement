@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Banknote, Building2, Download,ExternalLink, FileText, HandCoins, Mail, MoreHorizontal, Package, PackagePlus, Plus, Printer, Receipt, Send, Share2, ShoppingBag, Wallet } from 'lucide-react'
+import { Banknote, Building2, Download,ExternalLink, FileText, Gift, HandCoins, Mail, MoreHorizontal, Package, PackagePlus, Plus, Printer, Receipt, Send, Share2, ShoppingBag, Wallet } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuth } from '@/lib/auth'
 import { rpc, supabase, unwrap } from '@/lib/supabase'
@@ -83,6 +83,11 @@ export default function StaffSales() {
   const [buyerEdit, setBuyerEdit] = useState<Sale | null>(null)
   const variants = useQuery({ queryKey: ['sale-variants'], queryFn: async () =>
     unwrap(await supabase.from('product_variants').select('id, sku, size, colour, stock_qty, reserved_qty, products!inner(name, public_price, status)').eq('is_active', true).neq('products.status', 'archived')) as unknown as Variant[] })
+  // umbrellas given away by the welfare are not sales; they are stock adjustments whose reason starts with "Welfare donation"
+  const gifts = useQuery({ queryKey: ['stock-donations'], enabled: can('inventory', 'view'), queryFn: async () =>
+    unwrap(await supabase.from('inventory_movements').select('qty_change, created_at, product_variants!inner(avg_cost, products!inner(name))').eq('movement_type', 'adjustment').ilike('reason', 'welfare donation%').order('created_at')) as unknown as
+      { qty_change: number; created_at: string; product_variants: { avg_cost: number; products: { name: string } } }[] })
+  const donated = (gifts.data ?? []).reduce((a, m) => ({ qty: a.qty - m.qty_change, cost: a.cost - m.qty_change * Number(m.product_variants.avg_cost) }), { qty: 0, cost: 0 })
   const stock = useQuery({ queryKey: ['counter-stock'], queryFn: () => rpc<StockRow[]>('counter_stock') })
   // Batches taken from the Head Office store, and which property each was given to (0027).
   // A property sees the batches sent to it (0028). Missing column = 0027 not run yet.
@@ -253,6 +258,12 @@ export default function StaffSales() {
           hint={stock.error ? 'Needs the latest database update (RUN_THIS_UPDATE_2.sql)' : <>{hand.props > 0 && `${hand.props} at properties · `}{hand.stores} in stores · {hand.handed} handed over
             {toTake > 0 && <><br /><span className="font-semibold text-red-700">{toTake} more needed from the stores for buyers waiting</span></>}</>} />
       </div>}
+      {!propView && hoStaff && donated.qty > 0 && <Card className="mb-6 flex flex-wrap items-center gap-4 p-5">
+        <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-brand-50 text-brand-700"><Gift className="size-5" /></span>
+        <div className="min-w-0 flex-1"><p className="flex flex-wrap items-center gap-2 font-semibold">Welfare donation: {donated.qty} items{seeProfit && ` at cost price, ${money(donated.cost)}`}<Badge tone="green">Paid by welfare</Badge></p>
+          <p className="text-sm text-stone-500">Given on {fmtDate(gifts.data![0]!.created_at)}. Not counted as a sale, and already taken off the stock.</p></div>
+        {can('members', 'view') && <Button asChild variant="outline" size="sm" className="print:hidden"><Link to="/admin/members/collections">Who paid for it</Link></Button>}
+      </Card>}
       {shares.some((s) => !s.paid && all.some((x) => x.id === s.order_id)) && <div className="mb-6 print:hidden"><Notice tone="warn"><b>Owed by sponsors: {money(shares.filter((s) => !s.paid && all.some((x) => x.id === s.order_id)).reduce((n, s) => n + Number(s.amount), 0))}</b>
         {shares.filter((s) => !s.paid && all.some((x) => x.id === s.order_id)).map((s) => <button key={s.order_id} type="button" className="block cursor-pointer text-left underline" onClick={() => nav(`/admin/orders/${s.order_id}`)}>{s.sponsor} owes {money(s.amount)} for {s.customer_name} ({s.order_no})</button>)}</Notice></div>}
       {shareOpen && <ShareSalesDialog sales={all} props={byProperty.map((r) => r.p)} buyerOf={buyerOf} only={focus ? myProps : ''} onClose={() => setShareOpen(false)} />}
