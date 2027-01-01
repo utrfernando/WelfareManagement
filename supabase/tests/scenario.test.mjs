@@ -1061,4 +1061,26 @@ await step('a sponsor pays part of an order, and its share stays owed until it p
   await rejects(as(T, `select * from order_sponsorships`), /permission denied/i)
 })
 
+await step('a staff sale email can be corrected, alone or on all sales of the buyer', async () => {
+  const vid = (await db.query(`select v.id from product_variants v join products p on p.id = v.product_id where v.is_active and p.status = 'active' limit 1`)).rows[0].id
+  await db.query(`select _move_stock($1, 'stock_in', 20, 0, 100, null, 'Test stock')`, [vid])
+  const sell = async (name) => (await one(T, `select create_staff_sale($1::jsonb)`, [JSON.stringify({ customer: { full_name: name, email: 'typo@wrng.lk', department: 'IT' }, items: [{ variant_id: vid, qty: 1 }], paid: false })])).order_id
+  const a = await sell('Typo Buyer'), b = await sell('Typo Buyer'), other = await sell('Someone Else')
+  const mail = async (id) => (await db.query(`select customer_email e from orders where id = $1`, [id])).rows[0].e
+  const cust = async () => (await db.query(`select c.email e from customers c join orders o on o.customer_id = c.id where o.id = $1`, [a])).rows[0].e
+  const set = (uid, id, email, all = false) => one(uid, `select set_sale_email($1, $2, $3)`, [id, email, all])
+  await rejects(set(X, a, 'x@right.lk'), /Permission denied/)
+  await rejects(as(null, `select set_sale_email($1, 'x@right.lk', false)`, [a]), /permission denied/i)
+  for (const bad of ['', 'nope', 'a@b', 'a b@c.lk', 'a@c.lk,b@c.lk']) await rejects(set(T, a, bad), /valid email/)
+  assert.equal(await set(T, a, ' Typo@WRNG.lk '), 0)
+  assert.equal(await set(T, a, 'One@Right.lk'), 1)                                         // this sale only
+  assert.deepEqual([await mail(a), await mail(b), await cust()], ['one@right.lk', 'typo@wrng.lk', 'typo@wrng.lk'])
+  assert.equal(await set(T, a, 'typo@wrng.lk'), 1)
+  assert.equal(await set(T, a, 'all@right.lk', true), 2)                                    // every sale of this buyer
+  assert.deepEqual([await mail(a), await mail(b), await cust(), await mail(other)], ['all@right.lk', 'all@right.lk', 'all@right.lk', 'typo@wrng.lk'])
+  assert.equal((await db.query(`select count(*)::int n from order_status_history where order_id = $1 and status = 'email_corrected'`, [b])).rows[0].n, 1)
+  const online = (await db.query(`select id from orders where channel = 'online' limit 1`)).rows[0]
+  if (online) await rejects(set(T, online.id, 'x@right.lk'), /belongs to the customer/)
+})
+
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`)

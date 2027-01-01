@@ -1,12 +1,13 @@
 import { useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Banknote, FileText, HandCoins, Mail, Paperclip, Printer, Send, Undo2 } from 'lucide-react'
+import { Banknote, FileText, HandCoins, Mail, Pencil, Paperclip, Printer, Send, Undo2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuth } from '@/lib/auth'
 import { rpc, signedUrl, supabase, unwrap } from '@/lib/supabase'
 import { useAction, useOrgName, useSettings } from '@/lib/hooks'
 import { loadDocOrder, printInvoice, printReceipt } from '@/lib/salesDocs'
+import { BuyerEmailDialog, type BuyerOrder } from '@/components/buyerEmail'
 import { SponsorCard, SponsorDialog, useSponsorShares } from '@/components/orderSponsor'
 import { autoEmailReceipt, EmailReceiptDialog, openInOutlook, useMailSender } from '@/components/receiptEmail'
 import { Badge, Button, Card, CardBody, CardHeader, DescList, Dialog, EmptyState, Field, Input, LoadingBlock, Notice, PageHeader, Select, StatusBadge, Textarea, useConfirm } from '@/components/ui'
@@ -28,6 +29,7 @@ export default function OrderDetail() {
   const [refund, setRefund] = useState(false)
   const [emailing, setEmailing] = useState(false)
   const [split, setSplit] = useState(false)
+  const [editEmail, setEditEmail] = useState(false)
   const shares = useSponsorShares()
   const share = shares.data?.find((s) => s.order_id === id)
   const inval = [key, ['sponsor-shares'], ['staff-sales'], ['staff-sales-profit'], ['orders'], ['dashboard-stats'], ['payments']]
@@ -84,7 +86,7 @@ export default function OrderDetail() {
             </tfoot>
           </table>
         </Card>
-        <Card><CardHeader title="Customer" /><CardBody>
+        <Card><CardHeader title="Customer" action={can('orders', 'edit') && o.channel === 'counter' && o.status !== 'cancelled' && <Button variant="outline" size="sm" onClick={() => setEditEmail(true)}><Pencil />Edit email</Button>} /><CardBody>
           <DescList items={[['Name', o.customer_name], ['Email', o.customer_email], ['Department', o.department], ['Phone', o.customer_phone], ['Customer no', (o.customers as { customer_no: string } | null)?.customer_no],
             ['Sale type', o.channel === 'counter' ? 'Staff sale (office)' : 'Online shop'], ['Payment method', titleCase(o.payment_method)], ['Invoice', o.invoice_no], ['Notes', o.notes]]} />
         </CardBody></Card>
@@ -111,6 +113,7 @@ export default function OrderDetail() {
         </CardBody></Card>
       </div>
       {cash && <CashDialog order={o as { id: string; total: number; order_no: string }} onClose={() => setCash(false)} inval={inval} onPaid={() => void autoEmailReceipt(o.id, () => void q.refetch())} />}
+      {editEmail && <BuyerEmailDialog order={o as BuyerOrder} inval={inval} onClose={() => setEditEmail(false)} />}
       {split && <SponsorDialog order={o as { id: string; order_no: string; customer_name: string; total: number }} onClose={() => setSplit(false)} inval={inval} />}
       {emailing && <EmailReceiptDialog order={o as { id: string; order_no: string; customer_name: string; customer_email: string; channel: string }} onClose={() => setEmailing(false)} inval={[...inval, ['staff-sales']]} />}
       {refund && <RefundDialog order={o as { id: string; total: number; order_no: string }} onClose={() => setRefund(false)} inval={inval} />}
