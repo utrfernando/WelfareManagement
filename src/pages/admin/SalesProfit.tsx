@@ -53,7 +53,8 @@ export function SalesProfit() {
     const early = items.filter((i) => i.orders.payment_status !== 'paid').reduce((n, i) => n + (i.shareIn ?? 0), 0) // sponsor paid before the buyer
     const cashIn = collected.revenue + early, sponsorOwes = items.reduce((n, i) => n + (i.share ?? 0) - (i.shareIn ?? 0), 0)
     return { all, collected, cashIn, sponsorOwes, owed: all.revenue - cashIn - sponsorOwes, bought, donated, unsold, byDept,
-      ifAllSold: all.revenue + unsold.value - bought.cost, cashPosition: cashIn - bought.cost }
+      // welfare donations are paid for by the members, so sales only have to earn back the rest
+      toRecover: bought.cost - donated.cost, ifAllSold: all.revenue + unsold.value - (bought.cost - donated.cost), cashPosition: cashIn - (bought.cost - donated.cost) }
   }, [q.data])
 
   if (q.isLoading) return <div className="flex justify-center py-16"><Spinner className="size-7" /></div>
@@ -67,7 +68,7 @@ export function SalesProfit() {
         <StatCard label="Profit on all sales" value={money(r.all.profit)} icon={TrendingUp} tone="green" hint={`${r.all.qty} sold · ${pct(r.all.margin)} margin`} />
         <StatCard label="Profit already collected" value={money(r.collected.profit)} icon={Coins} tone="gold" hint={`on ${r.collected.qty} paid items`} />
         <StatCard label="Cash still to recover" value={money(Math.max(0, -r.cashPosition))} icon={Scale} tone={r.cashPosition >= 0 ? 'green' : 'red'}
-          hint={r.cashPosition >= 0 ? `Stock fully paid back, ${money(r.cashPosition)} ahead` : `Spent ${money(r.bought.cost)} · collected ${money(r.cashIn)}`} />
+          hint={r.cashPosition >= 0 ? `Stock fully paid back, ${money(r.cashPosition)} ahead` : `${r.donated.qty ? 'To recover' : 'Spent'} ${money(r.toRecover)} · collected ${money(r.cashIn)}`} />
         <StatCard label="Profit if all stock sells" value={money(r.ifAllSold)} icon={PiggyBank} tone="blue" hint={`${r.unsold.qty} unsold items left`} />
       </div>
 
@@ -86,10 +87,10 @@ export function SalesProfit() {
           <CardHeader title="Stock and cash" description="What was spent on stock and how much has come back." />
           <Lines rows={[
             [`Stock bought (${r.bought.qty} items)`, money(r.bought.cost)],
+            ...(r.donated.qty ? [[`Less: donated, paid by members (${r.donated.qty} items at cost)`, `− ${money(r.donated.cost)}`], ['Cost to recover from sales', money(r.toRecover), 'strong']] as [string, string, 'strong'?][] : []),
             ['Cash collected so far', money(r.cashIn)],
             ['Still owed by buyers', money(r.owed)],
             ...(r.sponsorOwes ? [['Still owed by sponsors (Head Office)', money(r.sponsorOwes)] as [string, string]] : []),
-            ...(r.donated.qty ? [[`Donated by welfare (${r.donated.qty} items) at cost`, money(r.donated.cost)] as [string, string]] : []),
             [`Unsold stock (${r.unsold.qty} items) at cost`, money(r.unsold.cost)],
             ['Unsold stock at selling price', money(r.unsold.value)],
             [r.cashPosition >= 0 ? 'Cash ahead of spend' : 'Cash still to recover', money(Math.abs(r.cashPosition)), 'strong'],
