@@ -9,7 +9,8 @@
 // Settings (Vercel > Project > Settings > Environment Variables; never in the code):
 //   MS_TENANT_ID, MS_CLIENT_ID, MS_CLIENT_SECRET   the Microsoft Entra app allowed to send
 //   RECEIPT_FROM                                    the mailbox it sends from
-// Until all four are set, nothing is sent and the website carries on as before.
+//   RECEIPT_CC   (optional)                         people copied on every receipt, separated by commas
+// Until the first four are set, nothing is sent and the website carries on as before.
 import { buildReceipt } from '../src/lib/receiptDoc.js'
 
 export const config = { maxDuration: 30 }
@@ -25,6 +26,8 @@ const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').
 const rs = (v) => `Rs. ${Number(v).toLocaleString('en-LK', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 const title = (s) => String(s).replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
 const day = (d, month) => new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month, year: 'numeric', timeZone: 'Asia/Colombo' })
+/** The people copied on every receipt: each once, and never the buyer a second time. */
+const copyTo = (list, buyer) => [...new Set((list || '').toLowerCase().split(/[,;\s]+/))].filter((a) => /^[^@\s<>"]+@[^@\s<>"]+\.[^@\s<>"]+$/.test(a) && a !== buyer.toLowerCase())
 const reply = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } })
 
 async function rpc(auth, fn, args) {
@@ -102,6 +105,7 @@ export async function POST(request) {
       subject: `Payment receipt ${r.receipt_no} | Order ${r.order_no}`,
       body: { contentType: 'HTML', content: emailHtml(r) },
       toRecipients: [{ emailAddress: { address: r.email, name: r.customer } }],
+      ccRecipients: copyTo(process.env.RECEIPT_CC, r.email).map((address) => ({ emailAddress: { address } })),
       attachments: [{ '@odata.type': '#microsoft.graph.fileAttachment', name: `receipt-${r.receipt_no}.pdf`, contentType: 'application/pdf', contentBytes: Buffer.from(pdf.output('arraybuffer')).toString('base64') }],
     })
   } catch (e) {

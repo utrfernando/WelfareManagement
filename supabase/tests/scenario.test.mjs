@@ -968,7 +968,8 @@ await step('budget lines show planned, spent and waiting, and warn before an app
 await step('a receipt is emailed once, by people who take payments, and a wrong address can be corrected', async () => {
   const boss = T                                                                                // T is the Super Admin by now
   const vid = (await db.query(`select v.id from product_variants v join products p on p.id = v.product_id
-    where v.is_active and p.status = 'active' and v.stock_qty - v.reserved_qty >= 2 limit 1`)).rows[0].id
+    where v.is_active and p.status = 'active' limit 1`)).rows[0].id
+  await db.query(`select _move_stock($1, 'stock_in', 10, 0, 100, null, 'Test stock')`, [vid])
   const sale = (paid) => one(boss, `select create_staff_sale($1::jsonb)`, [JSON.stringify({ customer: { full_name: 'Receipt Buyer', email: 'buyer@typo.lk', department: 'IT' }, items: [{ variant_id: vid, qty: 1 }], paid })])
   const claim = (uid, id, resend = false, email = null) => one(uid, `select claim_receipt_email($1, $2, $3)`, [id, resend, email])
   const unpaid = await sale(false), r = await sale(true)
