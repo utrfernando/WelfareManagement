@@ -996,4 +996,11 @@ await step('a receipt is emailed once, by people who take payments, and a wrong 
   assert.equal((await as(X, `select * from receipt_emails`)).length, 0)
 })
 
+await step('the people copied on receipts are set by administrators and hidden from visitors', async () => {
+  await as(T, `select update_setting('receipt_cc', '"one@test.lk, two@test.lk"')`)
+  assert.equal(await one(T, `select value #>> '{}' from system_settings where key = 'receipt_cc'`), 'one@test.lk, two@test.lk')
+  await rejects(as(X, `select update_setting('receipt_cc', '""')`), /Permission denied/)
+  assert.equal((await as(null, `select value from system_settings where key = 'receipt_cc'`)).length, 0)
+})
+
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`)

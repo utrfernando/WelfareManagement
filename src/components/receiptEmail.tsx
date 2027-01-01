@@ -1,10 +1,39 @@
-/* Emailing payment receipts to buyers, through api/send-receipt.js on the live site. */
+/* Sending payment receipts to buyers: in the person's own Outlook, or automatically through
+   api/send-receipt.js on the live site once its mailbox is set up. */
 import { useState } from 'react'
 import { Mail } from 'lucide-react'
+import { useQuery } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { Button, Dialog, Field, Input } from '@/components/ui'
 import { useAction } from '@/lib/hooks'
+import { copyTo } from '@/lib/receiptDoc.js'
+import { loadDocOrder, printReceipt, verifiedPayment } from '@/lib/salesDocs'
 import { supabase } from '@/lib/supabase'
+import { fmtDate, money } from '@/lib/utils'
+
+/** Downloads the receipt and opens a ready-written email to the buyer. A web page cannot attach the file itself. */
+export async function openInOutlook(orderId: string, opts: { org: string; seller?: string | null; cc?: unknown }) {
+  const o = await loadDocOrder(orderId)
+  await printReceipt(o, opts.org, opts.seller)
+  const p = verifiedPayment(o)!
+  const items = o.order_items.map((i) => `${[i.product_name, i.size && `Size ${i.size}`, i.colour].filter(Boolean).join(' · ')} x ${i.qty}`).join(', ')
+  const body = [`Dear ${o.customer_name},`, '', 'Thank you for your purchase. We have received your payment, and your receipt is attached.', '',
+    `Receipt no: ${p.receipt_no}`, `Order no: ${o.order_no}`, `Date: ${fmtDate(p.collected_at ?? p.verified_at)}`, `Item: ${items}`, `Amount received: ${money(p.amount)}`, '',
+    'Please keep this receipt for your records.', '', 'Thank you for supporting staff welfare.', '', 'Welfare Society of Uga Resorts'].join('\r\n')
+  const cc = copyTo(opts.cc, o.customer_email)
+  const q = [cc.length && `cc=${cc.map(encodeURIComponent).join(';')}`, `subject=${encodeURIComponent(`Payment receipt ${p.receipt_no} | Order ${o.order_no}`)}`, `body=${encodeURIComponent(body)}`].filter(Boolean).join('&')
+  const link = document.createElement('a')
+  link.href = `mailto:${encodeURIComponent(o.customer_email)}?${q}`
+  link.click()
+  toast.success(`Attach receipt-${p.receipt_no}.pdf from your Downloads folder, then press Send`, { duration: 12_000 })
+}
+
+/** True once the live site's own mail sender is set up. */
+export function useMailSender() {
+  return useQuery({ queryKey: ['mail-sender'], staleTime: Infinity, retry: false, queryFn: async () => {
+    try { const r = await fetch('/api/send-receipt'); return r.ok && ((await r.json()) as { ready?: boolean }).ready === true } catch { return false }
+  } }).data ?? false
+}
 
 type Result = { sent?: true; already?: true; email?: string; code?: string; error?: string }
 

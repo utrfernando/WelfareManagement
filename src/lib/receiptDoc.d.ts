@@ -6,5 +6,7 @@ export type ReceiptData = { orgName: string; receiptNo: string; orderNo: string;
 
 /** Draws the receipt: customer and office copies, or the customer's alone (copies: 1). */
 export function buildReceipt(r: ReceiptData, opts?: { copies?: 1 | 2 }): Promise<jsPDF>
+/** Addresses to copy from the receipt_cc setting, without repeats, bad entries or the buyer. */
+export function copyTo(list: unknown, buyer: string): string[]
 /** Writes text so none of it is lost (shrinks, then wraps at 9 pt spacing); returns the number of lines. */
 export function fitText(doc: jsPDF, text: string, x: number, y: number, width: number, size: number, style?: 'normal' | 'bold', min?: number): number

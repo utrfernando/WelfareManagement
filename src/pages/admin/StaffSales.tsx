@@ -1,14 +1,14 @@
 import { useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Banknote, Building2, Download,ExternalLink, FileText, HandCoins, Mail, MoreHorizontal, Package, PackagePlus, Plus, Printer, Receipt, ShoppingBag, Wallet } from 'lucide-react'
+import { Banknote, Building2, Download,ExternalLink, FileText, HandCoins, Mail, MoreHorizontal, Package, PackagePlus, Plus, Printer, Receipt, Send, ShoppingBag, Wallet } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuth } from '@/lib/auth'
 import { rpc, supabase, unwrap } from '@/lib/supabase'
 import { useAction, useOrgName, useSettings } from '@/lib/hooks'
 import { exportExcel } from '@/lib/export'
 import { DOC_ORDER_SELECT, loadDocOrder, printInvoice, printReceipt, verifiedPayment, type DocOrder } from '@/lib/salesDocs'
-import { autoEmailReceipt, EmailReceiptDialog } from '@/components/receiptEmail'
+import { autoEmailReceipt, EmailReceiptDialog, openInOutlook, useMailSender } from '@/components/receiptEmail'
 import { Badge, Button, Card, CardHeader, Checkbox, DataTable, Dialog, Dropdown, Field, Input, Notice, PageHeader, Select, StatCard, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger, useConfirm, type Column } from '@/components/ui'
 import { errMsg, fmtDate, money } from '@/lib/utils'
 import { SalesProfit } from './SalesProfit'
@@ -129,6 +129,7 @@ export default function StaffSales() {
     await rpc('update_order_status', { p_order: a.s.id, p_status: 'delivered', p_note: 'Handed over' }); return null
   }, { invalidate: inval, onDone: (r) => { if (r) offerReceipt(r.receipt, r.id) } })
 
+  const sender = useMailSender()
   const [emailing, setEmailing] = useState<Sale | null>(null)
   /** A payment was just taken: offer the printed receipt and email the buyer's copy. */
   function offerReceipt(receiptNo: string, orderId: string) {
@@ -171,7 +172,8 @@ export default function StaffSales() {
         {mine(s) && paid(s) && !handed(s) && can('orders', 'edit') && <Button size="sm" variant="secondary" onClick={() => handOver(s)} disabled={act.isPending}><HandCoins />Hand over</Button>}
         <Dropdown trigger={<Button size="icon" variant="ghost" className="size-8" aria-label="More actions"><MoreHorizontal /></Button>} items={[
           { label: <><Printer />Print receipt</>, onSelect: () => doc('receipt', undefined, s), hidden: !verifiedPayment(s) },
-          { label: <><Mail />Email receipt</>, onSelect: () => setEmailing(s), hidden: !mine(s) || s.payment_status !== 'paid' || !can('payments', 'create') },
+          { label: <><Mail />Open in Outlook</>, onSelect: () => void openInOutlook(s.id, { org, seller, cc: settings.data?.receipt_cc }).catch((e) => toast.error(errMsg(e))), hidden: !mine(s) || s.payment_status !== 'paid' || !can('payments', 'create') },
+          { label: <><Send />Email receipt</>, onSelect: () => setEmailing(s), hidden: !sender || !mine(s) || s.payment_status !== 'paid' || !can('payments', 'create') },
           { label: <><FileText />{s.invoice_no ? `Reprint invoice ${s.invoice_no}` : 'Issue invoice'}</>, onSelect: () => doc('invoice', undefined, s), hidden: !mine(s) && !s.invoice_no },
           { label: <><Building2 />Change buyer's property</>, onSelect: () => setBuyerEdit(s), hidden: !hoStaff || !buyerReady || !can('orders', 'edit') },
           'sep',

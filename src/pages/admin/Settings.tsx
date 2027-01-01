@@ -60,6 +60,14 @@ export default function Settings() {
             </fieldset>
           </form></CardBody>
         </Card>
+        <Card><CardHeader title="Receipts" description="Copied (CC) on every receipt email sent to a buyer" />
+          <CardBody><form className="space-y-3" onSubmit={(e) => submit(e, (f) => [['receipt_cc', String(f.get('receipt_cc')).split(/[,;\s]+/).filter(Boolean).join(', ')]])}>
+            <fieldset disabled={!editable} className="space-y-3">
+              <Field label="Copy every receipt to" hint="Email addresses separated by commas. Leave empty to copy nobody. Buyers can see these."><Input name="receipt_cc" defaultValue={d.receipt_cc ?? ''} /></Field>
+              {editable && <Button loading={save.isPending}>Save</Button>}
+            </fieldset>
+          </form></CardBody>
+        </Card>
         {isSuperAdmin && <EventCategories />}
       </div>
     </div>

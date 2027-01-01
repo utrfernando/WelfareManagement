@@ -9,9 +9,9 @@
 // Settings (Vercel > Project > Settings > Environment Variables; never in the code):
 //   MS_TENANT_ID, MS_CLIENT_ID, MS_CLIENT_SECRET   the Microsoft Entra app allowed to send
 //   RECEIPT_FROM                                    the mailbox it sends from
-//   RECEIPT_CC   (optional)                         people copied on every receipt, separated by commas
-// Until the first four are set, nothing is sent and the website carries on as before.
-import { buildReceipt } from '../src/lib/receiptDoc.js'
+// The people copied on every receipt are set on the website (System settings > Receipts).
+// Until all four are set, nothing is sent and the website carries on as before.
+import { buildReceipt, copyTo } from '../src/lib/receiptDoc.js'
 
 export const config = { maxDuration: 30 }
 
@@ -26,8 +26,6 @@ const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').
 const rs = (v) => `Rs. ${Number(v).toLocaleString('en-LK', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 const title = (s) => String(s).replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
 const day = (d, month) => new Date(d).toLocaleDateString('en-GB', { day: '2-digit', month, year: 'numeric', timeZone: 'Asia/Colombo' })
-/** The people copied on every receipt: each once, and never the buyer a second time. */
-const copyTo = (list, buyer) => [...new Set((list || '').toLowerCase().split(/[,;\s]+/))].filter((a) => /^[^@\s<>"]+@[^@\s<>"]+\.[^@\s<>"]+$/.test(a) && a !== buyer.toLowerCase())
 const reply = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } })
 
 async function rpc(auth, fn, args) {
@@ -38,6 +36,15 @@ async function rpc(auth, fn, args) {
   try { data = text ? JSON.parse(text) : null } catch { /* not JSON */ }
   if (!res.ok) throw Object.assign(new Error(data?.message || 'The database did not answer'), { status: res.status === 401 || res.status === 403 ? res.status : 400 })
   return data
+}
+
+/** The website's "copy every receipt to" setting; a receipt still goes out if it can't be read. */
+async function copyList(auth) {
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/system_settings?key=eq.receipt_cc&select=value`, { signal: AbortSignal.timeout(8000), headers: { apikey: SUPABASE_KEY, authorization: auth } })
+    if (!res.ok) throw new Error(String(res.status))
+    return (await res.json())[0]?.value
+  } catch (e) { console.error('send-receipt: could not read receipt_cc:', e.message); return '' }
 }
 
 /** An error whose text is safe to show to staff; the details go to the Vercel log. */
@@ -81,11 +88,16 @@ ${row('Receipt no', esc(r.receipt_no))}${row('Order no', esc(r.order_no))}${row(
 </table></div>`
 }
 
+const settings = () => ({ tenant: process.env.MS_TENANT_ID?.trim(), client: process.env.MS_CLIENT_ID?.trim(), secret: process.env.MS_CLIENT_SECRET?.trim(), from: process.env.RECEIPT_FROM?.trim() })
+
+/** Tells the website whether emails are set up (so it can show the Email receipt button). */
+export function GET() { return reply(200, { ready: Object.values(settings()).every(Boolean) }) }
+
 export async function POST(request) {
-  const env = { tenant: process.env.MS_TENANT_ID?.trim(), client: process.env.MS_CLIENT_ID?.trim(), secret: process.env.MS_CLIENT_SECRET?.trim(), from: process.env.RECEIPT_FROM?.trim() }
+  const env = settings()
   const auth = request.headers.get('authorization') || ''
   if (!/^Bearer [\w.-]+$/.test(auth)) return reply(401, { error: 'Please sign in again.' })
-  if (!env.tenant || !env.client || !env.secret || !env.from) return reply(503, { code: 'not_set_up', error: 'Receipt emails are not set up yet.' })
+  if (!Object.values(env).every(Boolean)) return reply(503, { code: 'not_set_up', error: 'Receipt emails are not set up yet.' })
 
   const body = await request.json().catch(() => null)
   if (!UUID.test(body?.order_id ?? '')) return reply(400, { error: 'Order not found' })
@@ -105,7 +117,7 @@ export async function POST(request) {
       subject: `Payment receipt ${r.receipt_no} | Order ${r.order_no}`,
       body: { contentType: 'HTML', content: emailHtml(r) },
       toRecipients: [{ emailAddress: { address: r.email, name: r.customer } }],
-      ccRecipients: copyTo(process.env.RECEIPT_CC, r.email).map((address) => ({ emailAddress: { address } })),
+      ccRecipients: copyTo(await copyList(auth), r.email).map((address) => ({ emailAddress: { address } })),
       attachments: [{ '@odata.type': '#microsoft.graph.fileAttachment', name: `receipt-${r.receipt_no}.pdf`, contentType: 'application/pdf', contentBytes: Buffer.from(pdf.output('arraybuffer')).toString('base64') }],
     })
   } catch (e) {

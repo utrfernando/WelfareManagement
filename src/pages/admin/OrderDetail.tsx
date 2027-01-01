@@ -1,13 +1,13 @@
 import { useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Banknote, FileText, Mail, Paperclip, Printer, Undo2 } from 'lucide-react'
+import { Banknote, FileText, Mail, Paperclip, Printer, Send, Undo2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuth } from '@/lib/auth'
 import { rpc, signedUrl, supabase, unwrap } from '@/lib/supabase'
 import { useAction, useOrgName, useSettings } from '@/lib/hooks'
 import { loadDocOrder, printInvoice, printReceipt } from '@/lib/salesDocs'
-import { autoEmailReceipt, EmailReceiptDialog } from '@/components/receiptEmail'
+import { autoEmailReceipt, EmailReceiptDialog, openInOutlook, useMailSender } from '@/components/receiptEmail'
 import { Badge, Button, Card, CardBody, CardHeader, DescList, Dialog, EmptyState, Field, Input, LoadingBlock, Notice, PageHeader, Select, StatusBadge, Textarea, useConfirm } from '@/components/ui'
 import { errMsg, fmtDateTime, money, titleCase } from '@/lib/utils'
 
@@ -17,7 +17,9 @@ export default function OrderDetail() {
   const { id } = useParams()
   const { can } = useAuth()
   const org = useOrgName()
-  const seller = (useSettings().data?.counter_seller_name as string | undefined) ?? null
+  const settings = useSettings().data
+  const seller = (settings?.counter_seller_name as string | undefined) ?? null
+  const sender = useMailSender()
   const confirm = useConfirm()
   const key = ['order', id]
   const q = useQuery({ queryKey: key, queryFn: async () => unwrap(await supabase.from('orders').select('*, order_items(*), order_status_history(*), payments(*), order_refunds(*), customers(customer_no, welfare_member_id)').eq('id', id!).maybeSingle()) })
@@ -30,6 +32,8 @@ export default function OrderDetail() {
   const o = q.data
   if (!o) return <EmptyState title="Order not found" />
   const verified = (o.payments as { status: string; receipt_no: string; method: string; amount: number; verified_at: string }[]).find((p) => p.status === 'verified')
+
+  const mayEmail = !!verified && o.status !== 'cancelled' && o.payment_status === 'paid' && (can('payments', 'create') || can('payments', 'approve'))
 
   async function move(s: string) {
     const r = await confirm({ title: s === 'cancelled' ? `Cancel ${o!.order_no}?` : `Mark ${o!.order_no} as ${titleCase(s)}?`, withRemarks: true, destructive: s === 'cancelled',
@@ -50,7 +54,8 @@ export default function OrderDetail() {
         description={<span className="flex flex-wrap items-center gap-2"><StatusBadge status={o.status} /><StatusBadge status={o.payment_status} /><span>Placed {fmtDateTime(o.created_at)}</span></span>}
         actions={<>
           {verified && <Button variant="outline" onClick={() => printDoc('receipt')}><Printer />Receipt</Button>}
-          {verified && o.status !== 'cancelled' && o.payment_status === 'paid' && (can('payments', 'create') || can('payments', 'approve')) && <Button variant="outline" onClick={() => setEmailing(true)}><Mail />Email receipt</Button>}
+          {mayEmail && <Button variant="outline" onClick={() => openInOutlook(o!.id, { org, seller, cc: settings?.receipt_cc }).catch((e) => toast.error(errMsg(e)))}><Mail />Open in Outlook</Button>}
+          {mayEmail && sender && <Button variant="outline" onClick={() => setEmailing(true)}><Send />Email receipt</Button>}
           {o.status !== 'cancelled' && <Button variant="outline" onClick={() => printDoc('invoice')}><FileText />{o.invoice_no ? 'Invoice' : 'Issue invoice'}</Button>}
           {can('payments', 'create') && o.status !== 'cancelled' && o.payment_status === 'unpaid' && <Button variant="outline" onClick={() => setCash(true)}><Banknote />Record cash payment</Button>}
           {can('payments', 'approve') && verified && ['paid', 'partially_refunded'].includes(o.payment_status) && <Button variant="outline" onClick={() => setRefund(true)}><Undo2 />Refund</Button>}

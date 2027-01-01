@@ -16,6 +16,9 @@ function measure(doc, text, width, size, style, min = size - 1.5) {
   return doc.splitTextToSize(text, width)
 }
 
+/** The people copied on every receipt (setting receipt_cc): each once, and never the buyer a second time. */
+export const copyTo = (list, buyer) => [...new Set(String(list ?? '').toLowerCase().split(/[,;\s]+/))].filter((a) => /^[^@\s<>"]+@[^@\s<>"]+\.[^@\s<>"]+$/.test(a) && a !== buyer.toLowerCase())
+
 /** Draws the receipt (customer and office copies, or the customer's alone) and returns the jsPDF document. */
 export async function buildReceipt(r, { copies = 2 } = {}) {
   const { jsPDF } = await import('jspdf')
