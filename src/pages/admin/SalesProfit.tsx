@@ -24,7 +24,8 @@ export function SalesProfit() {
       const ids = [...new Set(items.map((i) => i.variant_id))]
       if (!ids.length) return { items, variants: [] as Variant[], moves: [] as Move[] }
       const variants = unwrap(await supabase.from('product_variants').select('id, avg_cost, stock_qty, reserved_qty, products(name, public_price)').in('id', ids)) as unknown as Variant[]
-      const moves = unwrap(await supabase.from('inventory_movements').select('variant_id, qty_change, unit_cost').in('variant_id', ids).eq('movement_type', 'stock_in').limit(10000)) as Move[]
+      // stock received, less adjustments marked as corrections to a purchase (damaged or lost stock was still paid for)
+      const moves = unwrap(await supabase.from('inventory_movements').select('variant_id, qty_change, unit_cost').in('variant_id', ids).or('movement_type.eq.stock_in,and(movement_type.eq.adjustment,reason.ilike."purchase correction*")').limit(10000)) as Move[]
       return { items, variants, moves }
     },
   })

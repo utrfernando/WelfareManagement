@@ -1,12 +1,12 @@
 /* A sponsor, such as Head Office, pays part of an order: who, how much, and whether it has been paid. */
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Banknote } from 'lucide-react'
+import { Banknote, FileText } from 'lucide-react'
 import { toast } from 'sonner'
 import { Badge, Button, Card, CardBody, CardHeader, Dialog, Field, Input, Select, useConfirm } from '@/components/ui'
 import { useAuth } from '@/lib/auth'
-import { useAction } from '@/lib/hooks'
-import { sponsorShares, type SponsorShare } from '@/lib/salesDocs'
+import { useAction, useOrgName } from '@/lib/hooks'
+import { printSponsorBill, sponsorShares, type SponsorShare } from '@/lib/salesDocs'
 import { rpc } from '@/lib/supabase'
 import { fmtDate, money } from '@/lib/utils'
 
@@ -16,13 +16,16 @@ export const useSponsorShares = () => useQuery({ queryKey: ['sponsor-shares'], q
 export function SponsorCard({ share, unpaid, inval }: { share: SponsorShare; unpaid: boolean; inval: unknown[][] }) {
   const { can } = useAuth()
   const confirm = useConfirm()
+  const org = useOrgName()
   const [pay, setPay] = useState(false)
+  const bill = useAction(() => printSponsorBill(share, org))
   const remove = useAction(() => rpc('remove_order_sponsor', { p_order: share.order_id }), { success: 'The buyer now pays the full amount', invalidate: inval })
   const save = useAction((f: Record<string, string>) => rpc<string>('record_sponsor_payment', { p_order: share.order_id, p_date: f.date, p_method: f.method, p_reference: f.reference || null }),
     { invalidate: inval, onDone: (no) => { toast.success(`Payment recorded as ${no}`); setPay(false) } })
   return (
     <Card className="lg:col-span-3"><CardHeader title={`${share.sponsor}'s share`} description={`${share.sponsor} sponsors part of this order and pays it back to the welfare fund.`}
-      action={<div className="flex gap-2">
+      action={<div className="flex flex-wrap gap-2">
+        <Button variant="outline" size="sm" loading={bill.isPending} onClick={() => bill.mutate()}><FileText />Bill</Button>
         {!share.paid && unpaid && can('payments', 'approve') && <Button variant="ghost" size="sm" loading={remove.isPending} onClick={async () => { if (await confirm({ title: `Remove ${share.sponsor}'s share?`, description: 'The buyer will owe the full amount again.', confirmLabel: 'Remove' })) remove.mutate() }}>Remove</Button>}
         {!share.paid && can('payments', 'create') && can('income_transactions', 'create') && <Button size="sm" onClick={() => setPay(true)}><Banknote />Record its payment</Button>}
       </div>} />

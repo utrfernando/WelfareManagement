@@ -7,7 +7,9 @@ export type ReceiptData = { orgName: string; receiptNo: string; orderNo: string;
 /** Draws the receipt: customer and office copies. */
 export function buildReceipt(r: ReceiptData): Promise<jsPDF>
 export type InvoiceData = { orgName: string; invoiceNo: string; orderNo: string; date: string; customer: string; email?: string | null; department?: string | null
-  seller?: string | null; items: DocItem[]; total: number; sponsor?: { name: string; amount: number } | null; paid?: { receiptNo: string; date: string } | null }
+  seller?: string | null; items: DocItem[]; total: number; sponsor?: { name: string; amount: number } | null; paid?: { receiptNo: string; date: string } | null
+  /** Set on a sponsor's bill: who the order is for. `sponsor.amount` is then the buyer's part. */
+  billFor?: string }
 
 /** Draws the invoice: amount due, or settled when it is paid. */
 export function buildInvoice(r: InvoiceData): Promise<jsPDF>

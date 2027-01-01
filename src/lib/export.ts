@@ -81,7 +81,7 @@ export async function exportPdf(opts: { module: string; title: string; subtitle?
 export async function receiptPdf(r: ReceiptData) { (await buildReceipt(r)).save(`receipt-${r.receiptNo}.pdf`) }
 
 /** Invoice for an order (amount due, or settled if already paid): downloads the PDF. */
-export async function invoicePdf(r: InvoiceData) { (await buildInvoice(r)).save(`invoice-${r.invoiceNo}.pdf`) }
+export async function invoicePdf(r: InvoiceData) { (await buildInvoice(r)).save(`${r.billFor ? 'bill' : 'invoice'}-${r.invoiceNo}.pdf`) }
 
 export function download(blob: Blob, name: string) {
   const a = document.createElement('a')

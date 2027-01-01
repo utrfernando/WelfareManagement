@@ -136,8 +136,8 @@ export async function buildInvoice(r) {
   const tx = logo ? L + 58 : L
   font(16, 'bold'); doc.setTextColor(...ink); doc.text(r.orgName, tx, 60)
   font(9); grey(110); doc.text('Staff welfare association · Merchandise', tx, 76)
-  font(30, 'bold'); doc.setTextColor(...green); doc.text('INVOICE', R, 66, { align: 'right' })
-  font(10); grey(90); doc.text(`No. ${r.invoiceNo}`, R, 84, { align: 'right' })
+  font(30, 'bold'); doc.setTextColor(...green); doc.text(r.billFor ? 'BILL' : 'INVOICE', R, 66, { align: 'right' })
+  font(10); grey(90); doc.text(`${r.billFor ? 'Ref.' : 'No.'} ${r.invoiceNo}`, R, 84, { align: 'right' })
 
   // panels: bill to | invoice details | amount
   const top = 116, ph = 92, gap = 12, pw = (R - L - gap * 2) / 3
@@ -160,14 +160,14 @@ export async function buildInvoice(r) {
     }
   }
   panel(0, 'Bill to', [['', r.customer], ['Dept', r.department], ['~', r.email]])
-  panel(1, 'Invoice details', [['Date', r.date], ['Order', r.orderNo], ['Seller', r.seller]])
+  panel(1, r.billFor ? 'Bill details' : 'Invoice details', [['Date', r.date], ['Order', r.orderNo], r.billFor ? ['For', r.billFor] : ['Seller', r.seller]])
   {
     const x = L + 2 * (pw + gap)
     doc.setFillColor(...(r.paid ? green : ink)); doc.roundedRect(x, top, pw, ph, 6, 6, 'F')
     font(7.5, 'bold'); doc.setTextColor(...(r.paid ? [220, 240, 228] : gold)); doc.text(r.paid ? 'PAID IN FULL' : 'AMOUNT DUE', x + 12, top + 18)
     font(20, 'bold'); doc.setTextColor(255, 255, 255); doc.text(`Rs. ${money(r.total)}`, x + 12, top + 50)
     font(8); doc.setTextColor(220, 225, 222)
-    doc.text(r.paid ? `Receipt ${r.paid.receiptNo} · ${r.paid.date}` : 'Pay in cash at the office', x + 12, top + 72)
+    doc.text(r.paid ? `${r.billFor ? '' : 'Receipt '}${r.paid.receiptNo} · ${r.paid.date}` : r.billFor ? 'Sponsored share of this order' : 'Pay in cash at the office', x + 12, top + 72)
   }
 
   // items
@@ -200,7 +200,8 @@ export async function buildInvoice(r) {
   line('Subtotal', `Rs. ${money(sub)}`)
   const off = sub - r.total - (r.sponsor?.amount ?? 0)
   if (Math.abs(off) > 0.004) line(off > 0 ? 'Discount' : 'Adjustment', `Rs. ${money(-off)}`)
-  if (r.sponsor) line(r.sponsor.name.length <= 20 ? `Sponsored by ${r.sponsor.name}` : 'Sponsored part', `- Rs. ${money(r.sponsor.amount)}`)
+  if (r.billFor) line('Payable by the buyer', `- Rs. ${money(r.sponsor.amount)}`)
+  else if (r.sponsor) line(r.sponsor.name.length <= 20 ? `Sponsored by ${r.sponsor.name}` : 'Sponsored part', `- Rs. ${money(r.sponsor.amount)}`)
   if (r.paid) line('Paid', `- Rs. ${money(r.total)}`)
   y += 2
   doc.setFillColor(...(r.paid ? green : gold)); doc.roundedRect(tx0, y - 4, tw, 32, 5, 5, 'F')
@@ -219,7 +220,7 @@ export async function buildInvoice(r) {
     doc.setFillColor(255, 249, 230); doc.roundedRect(L, ly, lw, 82, 6, 6, 'F'); doc.setFillColor(...gold); doc.rect(L, ly, 4, 82, 'F')
     font(9.5, 'bold'); doc.setTextColor(...ink); doc.text('How to pay', L + 16, ly + 20)
     font(8.5); grey(70)
-    doc.text(doc.splitTextToSize(`Pay in cash at the welfare office and quote invoice ${r.invoiceNo}. You'll get an official receipt when payment is received.`, lw - 30), L + 16, ly + 36)
+    doc.text(doc.splitTextToSize(r.billFor ? `Please pay the Uga Resorts welfare fund and quote ${r.invoiceNo}. Bank transfer, cheque or cash is accepted.` : `Pay in cash at the welfare office and quote invoice ${r.invoiceNo}. You'll get an official receipt when payment is received.`, lw - 30), L + 16, ly + 36)
   }
 
   // footer
@@ -228,7 +229,7 @@ export async function buildInvoice(r) {
   font(10, 'bold'); doc.setTextColor(...green); doc.text('Thank you for supporting staff welfare!', L, fy + 20)
   font(8); grey(130); doc.text('Every purchase goes to welfare activities for our team.', L, fy + 33)
   doc.text(`${r.orgName} · Issued ${new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Colombo' })}`, R, fy + 20, { align: 'right' })
-  doc.text('This is a computer-generated invoice.', R, fy + 33, { align: 'right' })
+  doc.text(`This is a computer-generated ${r.billFor ? 'bill' : 'invoice'}.`, R, fy + 33, { align: 'right' })
   doc.setFillColor(...gold); doc.rect(0, H - 6, W, 6, 'F')
   return doc
 }

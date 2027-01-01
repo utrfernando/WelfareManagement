@@ -87,7 +87,7 @@ function StockDialog({ v, type, onClose }: { v: Variant; type: 'stock_in' | 'adj
     { success: 'Stock updated', invalidate: [['inventory'], ['movements'], ['products']], onDone: onClose })
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()} title={type === 'stock_in' ? `Add stock: ${v.sku}` : `Adjust stock: ${v.sku}`}
-      description={type === 'stock_in' ? 'Record goods received. Pay the supplier through Finance → Submit expense (category: Merchandise Stock Purchase).' : `On hand ${v.stock_qty}, reserved ${v.reserved_qty}. Use a negative number to remove damaged or lost stock.`}
+      description={type === 'stock_in' ? 'Record goods received. Pay the supplier through Finance → Submit expense (category: Merchandise Stock Purchase).' : `On hand ${v.stock_qty}, reserved ${v.reserved_qty}. Use a negative number to remove damaged or lost stock. If fewer were bought than recorded, start the reason with “Purchase correction” so the profit report counts it.`}
       footer={<><Button variant="outline" onClick={onClose}>Cancel</Button><Button form="stock-form" loading={save.isPending}>Save</Button></>}>
       <form id="stock-form" className="space-y-3" onSubmit={(e) => { e.preventDefault(); save.mutate(Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>) }}>
         <Field label={type === 'stock_in' ? 'Quantity received' : 'Quantity change (+/−)'} required><Input name="qty" type="number" step="1" min={type === 'stock_in' ? 1 : undefined} required /></Field>
