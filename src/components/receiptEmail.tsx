@@ -30,11 +30,11 @@ async function composeInvoice(tab: Window, orderId: string, opts: { org: string;
     `Invoice no: ${invoiceNo}`, `Receipt no: ${p.receipt_no}`, `Order no: ${o.order_no}`, `Date paid: ${fmtDate(p.collected_at ?? p.verified_at)}`, `Item: ${items}`, `Amount received: ${money(p.amount)}`, '',
     'Please keep this invoice for your records.', '', 'Thank you for supporting staff welfare.', '', 'Welfare Society of Uga Resorts'].join('\r\n')
   const cc = copyTo(opts.cc, o.customer_email)
-  const fields = { to: o.customer_email, cc: cc.join(','), subject: `Invoice ${invoiceNo} (paid) | Order ${o.order_no}`, body }
-  tab.location.href = 'https://outlook.office.com/mail/deeplink/compose?' + Object.entries(fields).filter(([, v]) => v).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&')
-  // Outlook on the web does not always fill in CC from a link, so the addresses are one click away
-  toast.success(`Attach invoice-${invoiceNo}.pdf from your Downloads folder, then press Send.${cc.length ? ' If CC is empty in Outlook, copy the addresses here.' : ''}`, { duration: 60_000,
-    ...(cc.length ? { action: { label: 'Copy CC', onClick: () => void navigator.clipboard.writeText(cc.join('; ')).then(() => toast.success('CC addresses copied'), () => toast.error(`Copy these: ${cc.join('; ')}`)) } } : {}) })
+  const fields = { cc: cc.join(','), subject: `Invoice ${invoiceNo} (paid) | Order ${o.order_no}`, body }
+  const mailto = `mailto:${encodeURIComponent(o.customer_email)}?${Object.entries(fields).filter(([, v]) => v).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&')}`
+  // Outlook on the web ignores a cc= of its own in this link, but reads the one inside a mailto: link
+  tab.location.href = `https://outlook.office.com/mail/deeplink/compose?mailtouri=${encodeURIComponent(mailto)}`
+  toast.success(`Attach invoice-${invoiceNo}.pdf from your Downloads folder, then press Send`, { duration: 20_000 })
 }
 
 /** True once the live site's own mail sender is set up. */
