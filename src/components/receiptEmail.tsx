@@ -1,4 +1,4 @@
-/* Sending a buyer proof of payment: the paid invoice in the person's own Outlook, or
+/* Sending a buyer proof of payment: the paid invoice in the person's own Outlook on the web, or
    automatically through api/send-receipt.js on the live site once its mailbox is set up. */
 import { useState } from 'react'
 import { Mail } from 'lucide-react'
@@ -12,8 +12,15 @@ import { supabase } from '@/lib/supabase'
 import { fmtDate, money } from '@/lib/utils'
 
 /** Downloads the paid invoice (issuing its number if it has none yet) and opens a ready-written email
-    to the buyer. A web page cannot attach the file itself. */
+    to the buyer in Outlook on the web. A web page cannot attach the file itself. */
 export async function openInOutlook(orderId: string, opts: { org: string; seller?: string | null; cc?: unknown }) {
+  // the tab must open straight from the click, or the browser blocks it as a pop-up
+  const tab = window.open('about:blank', '_blank')
+  if (!tab) throw new Error('Your browser blocked the Outlook tab. Allow pop-ups for this site, then try again.')
+  tab.opener = null
+  try { await composeInvoice(tab, orderId, opts) } catch (e) { tab.close(); throw e }
+}
+async function composeInvoice(tab: Window, orderId: string, opts: { org: string; seller?: string | null; cc?: unknown }) {
   const o = await loadDocOrder(orderId)
   const p = verifiedPayment(o)
   if (!p) throw new Error('No payment has been recorded for this order yet')
@@ -23,11 +30,11 @@ export async function openInOutlook(orderId: string, opts: { org: string; seller
     `Invoice no: ${invoiceNo}`, `Receipt no: ${p.receipt_no}`, `Order no: ${o.order_no}`, `Date paid: ${fmtDate(p.collected_at ?? p.verified_at)}`, `Item: ${items}`, `Amount received: ${money(p.amount)}`, '',
     'Please keep this invoice for your records.', '', 'Thank you for supporting staff welfare.', '', 'Welfare Society of Uga Resorts'].join('\r\n')
   const cc = copyTo(opts.cc, o.customer_email)
-  const q = [cc.length && `cc=${cc.map(encodeURIComponent).join(';')}`, `subject=${encodeURIComponent(`Invoice ${invoiceNo} (paid) | Order ${o.order_no}`)}`, `body=${encodeURIComponent(body)}`].filter(Boolean).join('&')
-  const link = document.createElement('a')
-  link.href = `mailto:${encodeURIComponent(o.customer_email)}?${q}`
-  link.click()
-  toast.success(`Attach invoice-${invoiceNo}.pdf from your Downloads folder, then press Send`, { duration: 12_000 })
+  const fields = { to: o.customer_email, cc: cc.join(','), subject: `Invoice ${invoiceNo} (paid) | Order ${o.order_no}`, body }
+  tab.location.href = 'https://outlook.office.com/mail/deeplink/compose?' + Object.entries(fields).filter(([, v]) => v).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&')
+  // Outlook on the web does not always fill in CC from a link, so the addresses are one click away
+  toast.success(`Attach invoice-${invoiceNo}.pdf from your Downloads folder, then press Send.${cc.length ? ' If CC is empty in Outlook, copy the addresses here.' : ''}`, { duration: 60_000,
+    ...(cc.length ? { action: { label: 'Copy CC', onClick: () => void navigator.clipboard.writeText(cc.join('; ')).then(() => toast.success('CC addresses copied'), () => toast.error(`Copy these: ${cc.join('; ')}`)) } } : {}) })
 }
 
 /** True once the live site's own mail sender is set up. */
