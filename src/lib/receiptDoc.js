@@ -198,7 +198,9 @@ export async function buildInvoice(r) {
   const tw = 230, tx0 = R - tw
   const line = (k, v, bold = false) => { font(bold ? 10 : 9, bold ? 'bold' : 'normal'); grey(bold ? 20 : 100); doc.text(k, tx0 + 10, y); doc.setTextColor(...ink); doc.text(v, R - 10, y, { align: 'right' }); y += 16 }
   line('Subtotal', `Rs. ${money(sub)}`)
-  if (Math.abs(sub - r.total) > 0.004) line(sub > r.total ? 'Discount' : 'Adjustment', `Rs. ${money(r.total - sub)}`)
+  const off = sub - r.total - (r.sponsor?.amount ?? 0)
+  if (Math.abs(off) > 0.004) line(off > 0 ? 'Discount' : 'Adjustment', `Rs. ${money(-off)}`)
+  if (r.sponsor) line(r.sponsor.name.length <= 20 ? `Sponsored by ${r.sponsor.name}` : 'Sponsored part', `- Rs. ${money(r.sponsor.amount)}`)
   if (r.paid) line('Paid', `- Rs. ${money(r.total)}`)
   y += 2
   doc.setFillColor(...(r.paid ? green : gold)); doc.roundedRect(tx0, y - 4, tw, 32, 5, 5, 'F')

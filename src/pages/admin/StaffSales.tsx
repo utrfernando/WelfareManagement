@@ -8,6 +8,7 @@ import { rpc, supabase, unwrap } from '@/lib/supabase'
 import { useAction, useOrgName, useSettings } from '@/lib/hooks'
 import { exportExcel } from '@/lib/export'
 import { DOC_ORDER_SELECT, loadDocOrder, printInvoice, printReceipt, verifiedPayment, type DocOrder } from '@/lib/salesDocs'
+import { useSponsorShares } from '@/components/orderSponsor'
 import { autoEmailReceipt, EmailReceiptDialog, openInOutlook, useMailSender } from '@/components/receiptEmail'
 import { Badge, Button, Card, CardHeader, Checkbox, DataTable, Dialog, Dropdown, Field, Input, Notice, PageHeader, Select, StatCard, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger, useConfirm, type Column } from '@/components/ui'
 import { errMsg, fmtDate, money } from '@/lib/utils'
@@ -76,6 +77,8 @@ export default function StaffSales() {
   const propView = !!focus
   const myProps = focus ? (properties.find((p) => p.id === focus)?.name ?? props.list.find((p) => p.id === focus)?.name ?? '') : properties.map((p) => p.name).join(', ')
   const people = (n: number) => `${n} ${n === 1 ? 'person' : 'people'}`
+  const shares = useSponsorShares().data ?? []
+  const shareOf = (s: Sale) => shares.find((x) => x.order_id === s.id)
   const [buyerEdit, setBuyerEdit] = useState<Sale | null>(null)
   const variants = useQuery({ queryKey: ['sale-variants'], queryFn: async () =>
     unwrap(await supabase.from('product_variants').select('id, sku, size, colour, stock_qty, reserved_qty, products!inner(name, public_price, status)').eq('is_active', true).neq('products.status', 'archived')) as unknown as Variant[] })
@@ -113,7 +116,7 @@ export default function StaffSales() {
     return { p, sales: list.length, people: new Set(list.map((s) => s.customer_name.toLowerCase())).size, qty: q(list), amount: a(list),
       paidQty: q(list.filter(paid)), collected: a(list.filter(paid)), dueQty: q(list.filter((s) => !paid(s))), due: a(list.filter((s) => !paid(s))), handed: q(list.filter(handed)) }
   }).filter((r) => r.sales > 0), [all, props.list, props.ho?.id])
-  const inval = [['staff-sales'], ['all-properties'], ['counter-stock-for'],['sale-variants'], ['counter-stock'], ['staff-sales-profit'], ['orders'], ['dashboard-stats'], ['payments']]
+  const inval = [['staff-sales'], ['sponsor-shares'], ['all-properties'], ['counter-stock-for'],['sale-variants'], ['counter-stock'], ['staff-sales-profit'], ['orders'], ['dashboard-stats'], ['payments']]
 
   const t = useMemo(() => {
     const sum = (list: Sale[]) => ({ qty: list.reduce((n, s) => n + qty(s), 0), amount: list.reduce((n, s) => n + Number(s.total), 0), count: list.length })
@@ -163,7 +166,7 @@ export default function StaffSales() {
     { key: 'd', header: 'Department', hideOnMobile: true, sortValue: (s) => s.department ?? '', cell: (s) => s.department ?? <span className="text-stone-400">—</span> },
     { key: 'b', header: 'Bought by', hideOnMobile: true, sortValue: (s) => props.name(s.buyer_property_id), cell: (s) => <Badge tone={buyerOf(s) === props.ho?.id ? undefined : 'blue'}>{props.name(s.buyer_property_id)}</Badge> },
     { key: 'q', header: 'Qty', className: 'text-center', sortValue: qty, cell: (s) => <span className="num font-semibold">{qty(s)}</span> },
-    { key: 'a', header: 'Amount', className: 'text-right', sortValue: (s) => Number(s.total), cell: (s) => <span className="num whitespace-nowrap font-semibold">{money(s.total)}</span> },
+    { key: 'a', header: 'Amount', className: 'text-right', sortValue: (s) => Number(s.total), cell: (s) => <span className="num whitespace-nowrap font-semibold">{money(s.total)}{shareOf(s) && <span className={`block text-xs font-medium ${shareOf(s)!.paid ? 'text-brand-700' : 'text-red-700'}`}>+ {money(shareOf(s)!.amount)} {shareOf(s)!.sponsor} {shareOf(s)!.paid ? 'paid' : 'owes'}</span>}</span> },
     { key: 'p', header: 'Payment', hideOnMobile: true, sortValue: (s) => s.payment_status, cell: (s) => <div className="flex flex-col items-start gap-0.5"><StatusBadge status={s.payment_status} />{verifiedPayment(s) && <span className="text-xs font-semibold text-brand-700">{verifiedPayment(s)!.receipt_no}</span>}</div> },
     { key: 'h', header: 'Handed over', hideOnMobile: true, sortValue: (s) => (handed(s) ? 1 : 0), cell: (s) => handed(s) ? <Badge tone="green">Yes</Badge> : <Badge>No</Badge> },
     { key: 'x', header: '', className: 'text-right', cell: (s) => (
@@ -240,6 +243,8 @@ export default function StaffSales() {
           hint={stock.error ? 'Needs the latest database update (RUN_THIS_UPDATE_2.sql)' : <>{hand.taken} taken from stores{received > 0 && ` (${received} sent to properties)`} · {hand.handed} handed over · {hand.stores} in stores
             {waiting > hand.inHand && <><br /><span className="font-semibold text-red-700">{waiting - hand.inHand} more needed for buyers waiting</span></>}</>} />
       </div>}
+      {shares.some((s) => !s.paid && all.some((x) => x.id === s.order_id)) && <div className="mb-6 print:hidden"><Notice tone="warn"><b>Owed by sponsors: {money(shares.filter((s) => !s.paid && all.some((x) => x.id === s.order_id)).reduce((n, s) => n + Number(s.amount), 0))}</b>
+        {shares.filter((s) => !s.paid && all.some((x) => x.id === s.order_id)).map((s) => <button key={s.order_id} type="button" className="block cursor-pointer text-left underline" onClick={() => nav(`/admin/orders/${s.order_id}`)}>{s.sponsor} owes {money(s.amount)} for {s.customer_name} ({s.order_no})</button>)}</Notice></div>}
       <Tabs value={propView && (tab === 'property' || tab === 'profit') ? 'sales' : tab} onValueChange={(v) => setTab(v as Tab)}>
         <TabsList className="print:hidden"><TabsTrigger value="sales">{!propView ? 'All sales' : hoStaff ? 'Sales' : 'Our staff'}</TabsTrigger>{!propView && <TabsTrigger value="property">By property</TabsTrigger>}
           {issues.data?.ready && <TabsTrigger value="sent">{propView ? 'Received from Head Office' : 'Sent to properties'}</TabsTrigger>}<TabsTrigger value="pending">Pending by department</TabsTrigger>

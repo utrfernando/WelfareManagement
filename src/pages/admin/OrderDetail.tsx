@@ -1,12 +1,13 @@
 import { useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Banknote, FileText, Mail, Paperclip, Printer, Send, Undo2 } from 'lucide-react'
+import { Banknote, FileText, HandCoins, Mail, Paperclip, Printer, Send, Undo2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuth } from '@/lib/auth'
 import { rpc, signedUrl, supabase, unwrap } from '@/lib/supabase'
 import { useAction, useOrgName, useSettings } from '@/lib/hooks'
 import { loadDocOrder, printInvoice, printReceipt } from '@/lib/salesDocs'
+import { SponsorCard, SponsorDialog, useSponsorShares } from '@/components/orderSponsor'
 import { autoEmailReceipt, EmailReceiptDialog, openInOutlook, useMailSender } from '@/components/receiptEmail'
 import { Badge, Button, Card, CardBody, CardHeader, DescList, Dialog, EmptyState, Field, Input, LoadingBlock, Notice, PageHeader, Select, StatusBadge, Textarea, useConfirm } from '@/components/ui'
 import { errMsg, fmtDateTime, money, titleCase } from '@/lib/utils'
@@ -26,7 +27,10 @@ export default function OrderDetail() {
   const [cash, setCash] = useState(false)
   const [refund, setRefund] = useState(false)
   const [emailing, setEmailing] = useState(false)
-  const inval = [key, ['orders'], ['dashboard-stats'], ['payments']]
+  const [split, setSplit] = useState(false)
+  const shares = useSponsorShares()
+  const share = shares.data?.find((s) => s.order_id === id)
+  const inval = [key, ['sponsor-shares'], ['staff-sales'], ['staff-sales-profit'], ['orders'], ['dashboard-stats'], ['payments']]
   const status = useAction((a: { s: string; note: string }) => rpc('update_order_status', { p_order: id, p_status: a.s, p_note: a.note || null }), { success: 'Order updated', invalidate: inval })
   if (q.isLoading) return <LoadingBlock rows={6} />
   const o = q.data
@@ -58,6 +62,7 @@ export default function OrderDetail() {
           {mayEmail && sender && <Button variant="outline" onClick={() => setEmailing(true)}><Send />Email invoice</Button>}
           {o.status !== 'cancelled' && <Button variant="outline" onClick={() => printDoc('invoice')}><FileText />{o.invoice_no ? 'Invoice' : 'Issue invoice'}</Button>}
           {can('payments', 'create') && o.status !== 'cancelled' && o.payment_status === 'unpaid' && <Button variant="outline" onClick={() => setCash(true)}><Banknote />Record cash payment</Button>}
+          {can('payments', 'approve') && shares.isSuccess && !share && o.status !== 'cancelled' && o.payment_status === 'unpaid' && <Button variant="outline" onClick={() => setSplit(true)}><HandCoins />Split with a sponsor</Button>}
           {can('payments', 'approve') && verified && ['paid', 'partially_refunded'].includes(o.payment_status) && <Button variant="outline" onClick={() => setRefund(true)}><Undo2 />Refund</Button>}
           {can('orders', 'edit') && (NEXT[o.status] ?? []).map((s) => <Button key={s} onClick={() => move(s)} disabled={s === 'delivered' && o.payment_status !== 'paid'}>{titleCase(s)}</Button>)}
           {can('orders', 'edit') && !['delivered', 'cancelled'].includes(o.status) && <Button variant="destructive" onClick={() => move('cancelled')}>Cancel</Button>}
@@ -74,8 +79,8 @@ export default function OrderDetail() {
                 <td className="num px-5 text-right">{money(i.line_total)}</td></tr>))}</tbody>
             <tfoot className="text-sm">
               <tr><td colSpan={3} className="px-5 pt-3 text-right text-stone-500">Gross</td><td className="num px-5 pt-3 text-right">{money(o.gross_total)}</td></tr>
-              <tr><td colSpan={3} className="px-5 text-right text-stone-500">Discounts</td><td className="num px-5 text-right">−{money(o.discount_total)}</td></tr>
-              <tr><td colSpan={3} className="px-5 pb-3 text-right font-semibold">Total</td><td className="num px-5 pb-3 text-right font-semibold">{money(o.total)}</td></tr>
+              <tr><td colSpan={3} className="px-5 text-right text-stone-500">{share ? `Sponsored by ${share.sponsor}${Number(o.discount_total) > Number(share.amount) ? ' and discounts' : ''}` : 'Discounts'}</td><td className="num px-5 text-right">−{money(o.discount_total)}</td></tr>
+              <tr><td colSpan={3} className="px-5 pb-3 text-right font-semibold">{share ? 'Buyer pays' : 'Total'}</td><td className="num px-5 pb-3 text-right font-semibold">{money(o.total)}</td></tr>
             </tfoot>
           </table>
         </Card>
@@ -83,6 +88,7 @@ export default function OrderDetail() {
           <DescList items={[['Name', o.customer_name], ['Email', o.customer_email], ['Department', o.department], ['Phone', o.customer_phone], ['Customer no', (o.customers as { customer_no: string } | null)?.customer_no],
             ['Sale type', o.channel === 'counter' ? 'Staff sale (office)' : 'Online shop'], ['Payment method', titleCase(o.payment_method)], ['Invoice', o.invoice_no], ['Notes', o.notes]]} />
         </CardBody></Card>
+        {share && <SponsorCard share={share} unpaid={o.payment_status === 'unpaid'} inval={[...inval, ['finance']]} />}
         <Card className="lg:col-span-2"><CardHeader title="Payments & refunds" />
           <ul className="divide-y divide-stone-100">
             {(o.payments as { id: string; payment_no: string; method: string; amount: number; status: string; transfer_reference: string | null; slip_path: string | null; receipt_no: string | null; remarks: string | null; created_at: string }[]).map((p) => (
@@ -105,6 +111,7 @@ export default function OrderDetail() {
         </CardBody></Card>
       </div>
       {cash && <CashDialog order={o as { id: string; total: number; order_no: string }} onClose={() => setCash(false)} inval={inval} onPaid={() => void autoEmailReceipt(o.id, () => void q.refetch())} />}
+      {split && <SponsorDialog order={o as { id: string; order_no: string; customer_name: string; total: number }} onClose={() => setSplit(false)} inval={inval} />}
       {emailing && <EmailReceiptDialog order={o as { id: string; order_no: string; customer_name: string; customer_email: string; channel: string }} onClose={() => setEmailing(false)} inval={[...inval, ['staff-sales']]} />}
       {refund && <RefundDialog order={o as { id: string; total: number; order_no: string }} onClose={() => setRefund(false)} inval={inval} />}
     </div>

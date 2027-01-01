@@ -6,12 +6,20 @@ import { fmtDate, titleCase } from './utils'
 export type DocOrder = {
   id: string; order_no: string; customer_name: string; customer_email: string; department: string | null; total: number
   created_at: string; invoice_no: string | null; invoice_issued_at: string | null
-  order_items: { product_name: string; size: string | null; colour: string | null; qty: number; unit_price: number; line_total: number }[]
+  order_items: { product_name: string; size: string | null; colour: string | null; qty: number; unit_price: number; line_gross: number; line_total: number }[]
   payments: { status: string; method: string; amount: number; receipt_no: string | null; collected_at: string | null; verified_at: string | null; collector: { full_name: string } | null }[]
 }
-export const DOC_ORDER_SELECT = 'id, order_no, customer_name, customer_email, department, total, created_at, invoice_no, invoice_issued_at, order_items(product_name, size, colour, qty, unit_price, line_total), payments(status, method, amount, receipt_no, collected_at, verified_at, collector:users!payments_collected_by_fkey(full_name))'
+export const DOC_ORDER_SELECT = 'id, order_no, customer_name, customer_email, department, total, created_at, invoice_no, invoice_issued_at, order_items(product_name, size, colour, qty, unit_price, line_gross, line_total), payments(status, method, amount, receipt_no, collected_at, verified_at, collector:users!payments_collected_by_fkey(full_name))'
 
-const items = (o: DocOrder) => o.order_items.map((i) => ({ name: i.product_name, detail: [i.size && `Size ${i.size}`, i.colour].filter(Boolean).join(' · ') || undefined, qty: i.qty, unit: Number(i.unit_price), total: Number(i.line_total) }))
+const items = (o: DocOrder) => o.order_items.map((i) => ({ name: i.product_name, detail: [i.size && `Size ${i.size}`, i.colour].filter(Boolean).join(' · ') || undefined, qty: i.qty, unit: Number(i.line_total) / i.qty, total: Number(i.line_total) }))
+export type SponsorShare = { order_id: string; order_no: string; customer_name: string; sponsor: string; amount: number; buyer_total: number; paid: boolean; paid_on: string | null; txn_no: string | null; txn_status: string | null }
+/** Orders partly paid by a sponsor: all of them, or one. None until migration 0043 is run. */
+export async function sponsorShares(order?: string): Promise<SponsorShare[]> {
+  const { data, error } = await supabase.rpc('sponsor_shares', { p_order: order ?? null })
+  if (error?.code === 'PGRST202') return []
+  if (error) throw error
+  return data as SponsorShare[]
+}
 export const verifiedPayment = (o: Pick<DocOrder, 'payments'>) => o.payments.find((p) => p.status === 'verified' && p.receipt_no)
 
 export async function loadDocOrder(id: string) {
@@ -29,7 +37,9 @@ export async function printReceipt(o: DocOrder, orgName: string, seller?: string
 export async function printInvoice(o: DocOrder, orgName: string, seller?: string | null) {
   const invoiceNo = o.invoice_no ?? await rpc<string>('issue_invoice', { p_order: o.id })
   const p = verifiedPayment(o)
+  const share = (await sponsorShares(o.id))[0]
   await invoicePdf({ orgName, invoiceNo, orderNo: o.order_no, date: fmtDate(o.invoice_issued_at ?? new Date().toISOString()), customer: o.customer_name, email: o.customer_email,
-    department: o.department, seller, items: items(o), total: Number(o.total), paid: p ? { receiptNo: p.receipt_no!, date: fmtDate(p.collected_at ?? p.verified_at) } : null })
+    department: o.department, seller, total: Number(o.total), sponsor: share ? { name: share.sponsor, amount: Number(share.amount) } : null,
+    items: share ? items(o).map((i, n) => ({ ...i, unit: Number(o.order_items[n].unit_price), total: Number(o.order_items[n].line_gross) })) : items(o), paid: p ? { receiptNo: p.receipt_no!, date: fmtDate(p.collected_at ?? p.verified_at) } : null })
   return invoiceNo
 }

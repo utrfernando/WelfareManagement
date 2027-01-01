@@ -1022,4 +1022,43 @@ await step('administrators manage the payment emails on the website, and nothing
   assert.equal(await one(T, `select value #>> '{}' from system_settings where key = 'receipt_cc'`), '')
 })
 
+await step('a sponsor pays part of an order, and its share stays owed until it pays', async () => {
+  const vid = (await db.query(`select v.id from product_variants v join products p on p.id = v.product_id where v.is_active and p.status = 'active' limit 1`)).rows[0].id
+  await db.query(`select _move_stock($1, 'stock_in', 20, 0, 100, null, 'Test stock')`, [vid])
+  const sale = await one(T, `select create_staff_sale($1::jsonb)`, [JSON.stringify({ customer: { full_name: 'Sponsored Hotel', email: 'hotel@test.lk', department: 'IT' }, items: [{ variant_id: vid, qty: 7 }], paid: false })])
+  const id = sale.order_id, order = async () => (await db.query(`select total::float, gross_total::float gross, discount_total::float off, payment_status from orders where id = $1`, [id])).rows[0]
+  const line = async () => (await db.query(`select line_total::float t, line_discount::float d from order_items where order_id = $1`, [id])).rows[0]
+  const share = async (uid = T) => (await as(uid, `select * from sponsor_shares($1)`, [id]))[0]
+  const balance = async () => Number(await one(T, `select finance_summary('2020-01-01', '2100-01-01') ->> 'cash_balance'`))
+  const split = (uid, buyer, name = 'Head Office') => as(uid, `select set_order_sponsor($1, $2, $3)`, [id, name, buyer])
+  const full = (await order()).total, cost = Number(await one(T, `select order_cost($1)`, [id]))
+  assert.ok(cost > 0 && cost < full)
+  await rejects(split(X, cost), /Permission denied/); await rejects(split(RA, cost), /Permission denied|not found/)
+  await rejects(split(T, 0), /more than zero/); await rejects(split(T, full), /less than/); await rejects(split(T, cost, 'x'), /2 to 40/)
+  await rejects(as(T, `select record_sponsor_payment($1, current_date, 'cash')`, [id]), /no sponsor/)
+  await split(T, cost)
+  assert.deepEqual(await order(), { total: cost, gross: full, off: full - cost, payment_status: 'unpaid' })
+  assert.deepEqual(await line(), { t: cost, d: full - cost })
+  await rejects(split(T, 1), /already has a sponsor/)
+  await as(T, `select remove_order_sponsor($1)`, [id])
+  assert.deepEqual([await order(), await line()], [{ total: full, gross: full, off: 0, payment_status: 'unpaid' }, { t: full, d: 0 }])
+  await split(T, cost)
+  // the buyer pays only their part; the sponsor still owes the rest
+  const before = await balance()
+  await rejects(as(T, `select record_cash_payment($1, $2, now(), null)`, [id, full]), /must equal/)
+  await as(T, `select record_cash_payment($1, $2, now(), null)`, [id, cost])
+  assert.ok(Math.abs(await balance() - before - cost) < 0.001)
+  let s = await share(); assert.deepEqual([Number(s.amount), Number(s.buyer_total), s.paid], [full - cost, cost, false])
+  await rejects(as(T, `select remove_order_sponsor($1)`, [id]), /already recorded/)
+  await rejects(as(X, `select record_sponsor_payment($1, current_date, 'cash')`, [id]), /Permission denied/)
+  await as(T, `select record_sponsor_payment($1, current_date, 'bank_transfer', 'TRF-1')`, [id])
+  s = await share(); assert.deepEqual([s.paid, s.txn_status], [true, 'approved'])
+  assert.equal(Number(await one(T, `select sum(i.amount) from income_transactions i join transaction_categories c on c.id = i.category_id where c.name = 'Company Sponsorship' and c.is_company_funding`)), full - cost)
+  assert.ok(Math.abs(await balance() - before - full) < 0.001)                                                  // all of it, counted once
+  await rejects(as(T, `select record_sponsor_payment($1, current_date, 'cash')`, [id]), /already recorded/)
+  await rejects(as(X, `select * from sponsor_shares()`), /Permission denied/)
+  await rejects(as(null, `select * from sponsor_shares()`), /permission denied/i)
+  await rejects(as(T, `select * from order_sponsorships`), /permission denied/i)
+})
+
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`)

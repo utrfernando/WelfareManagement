@@ -55,6 +55,12 @@ async function invoiceOf(auth, order) {
   return { no, at }
 }
 
+/** The part of the order a sponsor pays (migration 0043), if any. */
+async function sponsorOf(auth, order) {
+  const s = (await rpc(auth, 'sponsor_shares', { p_order: order }))?.[0]
+  return s ? { name: s.sponsor, amount: Number(s.amount) } : null
+}
+
 /** An error whose text is safe to show to staff; the details go to the Vercel log. */
 const mailError = (shown, detail) => { console.error('send-receipt:', shown, detail); return new Error(shown) }
 
@@ -123,9 +129,10 @@ export async function POST(request) {
   try {
     const invoice = await invoiceOf(auth, body.order_id)
     r.invoice_no = invoice.no
+    const sponsor = await sponsorOf(auth, body.order_id)
     const pdf = await buildInvoice({ orgName: r.org_name || 'UGA Arena', invoiceNo: invoice.no, orderNo: r.order_no, date: day(invoice.at, 'short'), customer: r.customer, department: r.department,
-      email: r.email, seller: r.seller, total: Number(r.amount), paid: { receiptNo: r.receipt_no, date: day(r.paid_at, 'short') },
-      items: r.items.map((i) => ({ name: i.name, detail: [i.size && `Size ${i.size}`, i.colour].filter(Boolean).join(' · ') || undefined, qty: i.qty, unit: Number(i.unit), total: Number(i.total) })) })
+      email: r.email, seller: r.seller, total: Number(r.amount), sponsor, paid: { receiptNo: r.receipt_no, date: day(r.paid_at, 'short') },
+      items: r.items.map((i) => ({ name: i.name, detail: [i.size && `Size ${i.size}`, i.colour].filter(Boolean).join(' · ') || undefined, qty: i.qty, unit: sponsor ? Number(i.unit) : Number(i.total) / Number(i.qty), total: sponsor ? Number(i.unit) * Number(i.qty) : Number(i.total) })) })
     await sendMail(env, await graphToken(env), {
       subject: `Invoice ${r.invoice_no} (paid) | Order ${r.order_no}`,
       body: { contentType: 'HTML', content: emailHtml(r, emailText(mail.receipt_email)) },

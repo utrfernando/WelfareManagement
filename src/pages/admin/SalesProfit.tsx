@@ -2,11 +2,12 @@
 import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Coins, PiggyBank, Scale, TrendingUp } from 'lucide-react'
+import { sponsorShares } from '@/lib/salesDocs'
 import { supabase, unwrap } from '@/lib/supabase'
 import { Card, CardHeader, Notice, Spinner, StatCard } from '@/components/ui'
 import { money } from '@/lib/utils'
 
-type Item = { variant_id: string; qty: number; line_total: number; unit_cost: number | null; product_name: string
+type Item = { order_id: string; share?: number; shareIn?: number; variant_id: string; qty: number; line_total: number; unit_cost: number | null; product_name: string
   orders: { status: string; payment_status: string; department: string | null } }
 type Variant = { id: string; avg_cost: number; stock_qty: number; reserved_qty: number; products: { name: string; public_price: number } }
 type Move = { variant_id: string; qty_change: number; unit_cost: number | null }
@@ -16,8 +17,10 @@ export function SalesProfit() {
   const q = useQuery({
     queryKey: ['staff-sales-profit'],
     queryFn: async () => {
-      const items = unwrap(await supabase.from('order_items').select('variant_id, qty, line_total, unit_cost, product_name, orders!inner(status, payment_status, department, channel)')
+      const items = unwrap(await supabase.from('order_items').select('order_id, variant_id, qty, line_total, unit_cost, product_name, orders!inner(status, payment_status, department, channel)')
         .eq('orders.channel', 'counter').neq('orders.status', 'cancelled').limit(10000)) as unknown as Item[]
+      // the whole share sits on the first item of its order
+      for (const s of await sponsorShares()) { const i = items.find((x) => x.order_id === s.order_id); if (i) { i.share = Number(s.amount); i.shareIn = s.paid ? i.share : 0 } }
       const ids = [...new Set(items.map((i) => i.variant_id))]
       if (!ids.length) return { items, variants: [] as Variant[], moves: [] as Move[] }
       const variants = unwrap(await supabase.from('product_variants').select('id, avg_cost, stock_qty, reserved_qty, products(name, public_price)').in('id', ids)) as unknown as Variant[]
@@ -31,8 +34,8 @@ export function SalesProfit() {
     const { items, variants, moves } = q.data
     const vmap = new Map(variants.map((v) => [v.id, v]))
     const cost = (i: Item) => i.qty * Number(i.unit_cost ?? vmap.get(i.variant_id)?.avg_cost ?? 0)
-    const sum = (list: Item[]) => {
-      const qty = list.reduce((n, i) => n + i.qty, 0), revenue = list.reduce((n, i) => n + Number(i.line_total), 0), c = list.reduce((n, i) => n + cost(i), 0)
+    const sum = (list: Item[], received = false) => {
+      const qty = list.reduce((n, i) => n + i.qty, 0), revenue = list.reduce((n, i) => n + Number(i.line_total) + ((received ? i.shareIn : i.share) ?? 0), 0), c = list.reduce((n, i) => n + cost(i), 0)
       return { qty, revenue, cost: c, profit: revenue - c, margin: revenue ? (revenue - c) / revenue : 0 }
     }
     const paid = items.filter((i) => i.orders.payment_status === 'paid')
@@ -40,10 +43,12 @@ export function SalesProfit() {
     const unsold = variants.reduce((a, v) => { const n = v.stock_qty - v.reserved_qty; return { qty: a.qty + n, cost: a.cost + n * Number(v.avg_cost), value: a.value + n * Number(v.products.public_price) } }, { qty: 0, cost: 0, value: 0 })
     const depts = new Map<string, Item[]>()
     for (const i of items) { const k = i.orders.department ?? 'No department'; depts.set(k, [...(depts.get(k) ?? []), i]) }
-    const byDept = [...depts.entries()].map(([dept, list]) => ({ dept, all: sum(list), paid: sum(list.filter((i) => i.orders.payment_status === 'paid')) })).sort((a, b) => b.all.profit - a.all.profit)
-    const all = sum(items), collected = sum(paid)
-    return { all, collected, owed: all.revenue - collected.revenue, bought, unsold, byDept,
-      ifAllSold: all.revenue + unsold.value - bought.cost, cashPosition: collected.revenue - bought.cost }
+    const byDept = [...depts.entries()].map(([dept, list]) => ({ dept, all: sum(list), paid: sum(list.filter((i) => i.orders.payment_status === 'paid'), true) })).sort((a, b) => b.all.profit - a.all.profit)
+    const all = sum(items), collected = sum(paid, true)
+    const early = items.filter((i) => i.orders.payment_status !== 'paid').reduce((n, i) => n + (i.shareIn ?? 0), 0) // sponsor paid before the buyer
+    const cashIn = collected.revenue + early, sponsorOwes = items.reduce((n, i) => n + (i.share ?? 0) - (i.shareIn ?? 0), 0)
+    return { all, collected, cashIn, sponsorOwes, owed: all.revenue - cashIn - sponsorOwes, bought, unsold, byDept,
+      ifAllSold: all.revenue + unsold.value - bought.cost, cashPosition: cashIn - bought.cost }
   }, [q.data])
 
   if (q.isLoading) return <div className="flex justify-center py-16"><Spinner className="size-7" /></div>
@@ -57,7 +62,7 @@ export function SalesProfit() {
         <StatCard label="Profit on all sales" value={money(r.all.profit)} icon={TrendingUp} tone="green" hint={`${r.all.qty} sold · ${pct(r.all.margin)} margin`} />
         <StatCard label="Profit already collected" value={money(r.collected.profit)} icon={Coins} tone="gold" hint={`on ${r.collected.qty} paid items`} />
         <StatCard label="Cash still to recover" value={money(Math.max(0, -r.cashPosition))} icon={Scale} tone={r.cashPosition >= 0 ? 'green' : 'red'}
-          hint={r.cashPosition >= 0 ? `Stock fully paid back, ${money(r.cashPosition)} ahead` : `Spent ${money(r.bought.cost)} · collected ${money(r.collected.revenue)}`} />
+          hint={r.cashPosition >= 0 ? `Stock fully paid back, ${money(r.cashPosition)} ahead` : `Spent ${money(r.bought.cost)} · collected ${money(r.cashIn)}`} />
         <StatCard label="Profit if all stock sells" value={money(r.ifAllSold)} icon={PiggyBank} tone="blue" hint={`${r.unsold.qty} unsold items left`} />
       </div>
 
@@ -69,15 +74,16 @@ export function SalesProfit() {
             ['Cost of items sold', `− ${money(r.all.cost)}`],
             ['Gross profit', money(r.all.profit), 'strong'],
             ['of which collected in cash', money(r.collected.profit)],
-            ['of which still owed by buyers', money(r.all.profit - r.collected.profit)],
+            [r.sponsorOwes ? 'of which still owed by buyers and sponsors' : 'of which still owed by buyers', money(r.all.profit - r.collected.profit)],
           ]} />
         </Card>
         <Card>
           <CardHeader title="Stock and cash" description="What was spent on stock and how much has come back." />
           <Lines rows={[
             [`Stock bought (${r.bought.qty} items)`, money(r.bought.cost)],
-            ['Cash collected so far', money(r.collected.revenue)],
+            ['Cash collected so far', money(r.cashIn)],
             ['Still owed by buyers', money(r.owed)],
+            ...(r.sponsorOwes ? [['Still owed by sponsors (Head Office)', money(r.sponsorOwes)] as [string, string]] : []),
             [`Unsold stock (${r.unsold.qty} items) at cost`, money(r.unsold.cost)],
             ['Unsold stock at selling price', money(r.unsold.value)],
             [r.cashPosition >= 0 ? 'Cash ahead of spend' : 'Cash still to recover', money(Math.abs(r.cashPosition)), 'strong'],
