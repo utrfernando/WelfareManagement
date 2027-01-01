@@ -18,7 +18,7 @@ export default function OrgChart() {
   const term = useQuery({ enabled: !!termProp, queryKey: ['active-term', termProp], queryFn: async () =>
     unwrap(await supabase.from('committee_terms').select('*').eq('status', 'active').eq('property_id', termProp!).maybeSingle()) })
   const positions = useQuery({ queryKey: ['positions'], queryFn: async () => unwrap(await supabase.from('welfare_positions').select('*').order('sort_order')) as Pos[] })
-  const holders = useQuery({ enabled: !!term.data, queryKey: ['assignments', term.data?.id], queryFn: async () =>
+  const holders = useQuery({ enabled: !!term.data, queryKey: ['assignments', term.data?.id, 'chart'], queryFn: async () =>
     unwrap(await supabase.from('committee_assignments').select('id, position_id, is_active, welfare_members(full_name, avatar_url, email, contact_number, department)').eq('term_id', term.data!.id).eq('is_active', true)) as unknown as Holder[] })
   const [moving, setMoving] = useState<Pos | null>(null)
   const canArrange = can('committees', 'edit') && multiProperty // positions are shared by every property

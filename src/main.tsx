@@ -19,7 +19,8 @@ window.addEventListener('vite:preloadError', (e) => {
   if (Date.now() - last > 60_000) { e.preventDefault(); sessionStorage.setItem(key, String(Date.now())); location.reload() }
 })
 
-const qc = new QueryClient({ defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false, staleTime: 30_000 } } })
+// coming back to a tab that was left open loads the latest records, so it never keeps showing an old list
+const qc = new QueryClient({ defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: true, staleTime: 30_000 } } })
 
 function NotConfigured() {
   return (

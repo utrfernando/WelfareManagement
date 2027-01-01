@@ -66,7 +66,7 @@ export default function Committees() {
       <div className="grid gap-6 lg:grid-cols-[18rem_1fr]">
         <Card className="h-fit">
           <CardHeader title="Terms" />
-          {terms.isLoading ? <LoadingBlock rows={3} /> : !shown.length ? <EmptyState title="No committee terms yet" /> : (
+          {terms.isLoading ? <LoadingBlock rows={3} /> : !shown.length ? <EmptyState title="No committee terms yet" description={viewProperty && terms.data?.length ? 'This property has none. To see the others, choose “All properties” or Head Office at the top.' : undefined} /> : (
             <ul className="p-2">
               {shown.map((t) => (
                 <li key={t.id}><button onClick={() => setTermId(t.id)} className={`w-full rounded-lg px-3 py-2.5 text-left cursor-pointer ${t.id === termId ? 'bg-brand-50 ring-1 ring-brand-200' : 'hover:bg-stone-50'}`}>
