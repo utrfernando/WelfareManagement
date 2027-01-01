@@ -2,6 +2,7 @@
    from data the signed-in user is already allowed to read. Exports are logged
    server-side through record_export(), which also enforces module.export. */
 import { rpc } from './supabase'
+import { buildReceipt, fitText, type DocItem, type ReceiptData } from './receiptDoc.js'
 
 export type ExportColumn = { header: string; key: string; width?: number; money?: boolean }
 export type ExportSection = { heading?: string; columns: ExportColumn[]; rows: Record<string, unknown>[] }
@@ -75,102 +76,11 @@ export async function exportPdf(opts: { module: string; title: string; subtitle?
   doc.save(`${slug(opts.title)}-${fileStamp()}.pdf`)
 }
 
-type DocItem = { name: string; detail?: string; qty: number; unit?: number; total: number }
 type PdfDoc = InstanceType<typeof import('jspdf').jsPDF>
-
-const INK: [number, number, number] = [13, 15, 14], GREEN: [number, number, number] = [15, 119, 69], GOLD: [number, number, number] = [249, 194, 46]
 
 /** Printable receipt: customer copy and office copy on one A4 page (no export permission needed). */
 export async function receiptPdf(r: ReceiptData) { (await buildReceipt(r)).save(`receipt-${r.receiptNo}.pdf`) }
 
-export type ReceiptData = { orgName: string; receiptNo: string; orderNo: string; date: string; customer: string; method: string; amount: number
-  items: DocItem[]; department?: string | null; email?: string | null; seller?: string | null; receivedBy?: string | null }
-
-/** Draws both copies of the receipt and returns the jsPDF document. */
-export async function buildReceipt(r: ReceiptData) {
-  const { jsPDF } = await import('jspdf')
-  const autoTable = (await import('jspdf-autotable')).default as unknown as (d: PdfDoc, o: object) => void
-  const doc = new jsPDF({ unit: 'pt', format: 'a4' })
-  const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight(), L = 44, R = W - 44
-  const logo = await logoPng()
-  const grey = (v: number) => doc.setTextColor(v, v, v)
-  const font = (size: number, style: 'normal' | 'bold' = 'normal') => { doc.setFont('helvetica', style); doc.setFontSize(size) }
-
-  /** One copy starting at y0; returns where it ends. */
-  const copy = (y0: number, label: string) => {
-    // header
-    if (logo) doc.addImage(logo, 'PNG', L, y0, 36, 36)
-    const tx = logo ? L + 46 : L
-    font(13, 'bold'); doc.setTextColor(...INK); doc.text(r.orgName, tx, y0 + 16)
-    font(8.5); grey(110); doc.text('Official payment receipt', tx, y0 + 30)
-    font(20, 'bold'); doc.setTextColor(...GREEN); doc.text('RECEIPT', R, y0 + 18, { align: 'right' })
-    font(8.5); grey(90); doc.text(`No. ${r.receiptNo}`, R, y0 + 31, { align: 'right' })
-    // copy label pill
-    font(7, 'bold'); const lw = doc.getTextWidth(label) + 16
-    doc.setFillColor(...GOLD); doc.roundedRect(W / 2 - lw / 2, y0 + 6, lw, 15, 7.5, 7.5, 'F'); doc.setTextColor(...INK); doc.text(label, W / 2, y0 + 16.5, { align: 'center' })
-
-    // panels: received from | payment details | amount
-    const top = y0 + 50, ph = 74, gap = 10, pw = (R - L - gap * 2) / 3
-    const panel = (i: number, title: string, rows: [string, string | null | undefined][]) => {
-      const x = L + i * (pw + gap)
-      doc.setFillColor(246, 247, 245); doc.roundedRect(x, top, pw, ph, 6, 6, 'F')
-      font(7, 'bold'); grey(120); doc.text(title.toUpperCase(), x + 10, top + 15)
-      let y = top + 29
-      for (const [k, v] of rows) {
-        if (!v) continue
-        if (k === '') { font(9.5, 'bold'); doc.setTextColor(...INK); doc.text(doc.splitTextToSize(v, pw - 20)[0], x + 10, y) }
-        else if (k === '~') { let s = 8; font(s); while (s > 6.5 && doc.getTextWidth(v) > pw - 20) font(s -= 0.5); grey(70); doc.text(doc.splitTextToSize(v, pw - 20)[0], x + 10, y) }
-        else { font(7.5); grey(120); doc.text(k, x + 10, y); font(8.5, 'bold'); doc.setTextColor(...INK); doc.text(doc.splitTextToSize(v, pw - 66)[0], x + 56, y) }
-        y += 12.5
-      }
-    }
-    panel(0, 'Received from', [['', r.customer], ['Dept', r.department], ['~', r.email]])
-    panel(1, 'Payment details', [['Date', r.date], ['Method', r.method], ['Order', r.orderNo], ['Seller', r.seller]])
-    {
-      const x = L + 2 * (pw + gap)
-      doc.setFillColor(...GREEN); doc.roundedRect(x, top, pw, ph, 6, 6, 'F')
-      font(7, 'bold'); doc.setTextColor(220, 240, 228); doc.text('AMOUNT RECEIVED', x + 10, top + 15)
-      font(18, 'bold'); doc.setTextColor(255, 255, 255); doc.text(`Rs. ${cell(r.amount, true)}`, x + 10, top + 42)
-      font(7.5); doc.setTextColor(220, 225, 222); doc.text(r.receivedBy ? `Received by ${r.receivedBy}` : 'Thank you!', x + 10, top + 60)
-    }
-
-    // items
-    autoTable(doc, {
-      startY: top + ph + 14, margin: { left: L, right: W - R },
-      head: [['#', 'Item', 'Qty', 'Unit price (Rs.)', 'Amount (Rs.)']],
-      body: r.items.map((i, n) => [String(n + 1), [i.name, i.detail].filter(Boolean).join('  ·  '), String(i.qty), i.unit != null ? cell(i.unit, true) : '', cell(i.total, true)]),
-      theme: 'plain',
-      styles: { fontSize: 8.5, cellPadding: { top: 5.5, bottom: 5.5, left: 7, right: 7 }, textColor: INK },
-      headStyles: { fillColor: INK, textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 7.5 },
-      columnStyles: { 0: { cellWidth: 24, halign: 'center', textColor: [140, 140, 140] }, 2: { halign: 'center', cellWidth: 38 }, 3: { halign: 'right', cellWidth: 92 }, 4: { halign: 'right', cellWidth: 92, fontStyle: 'bold' } },
-      didDrawCell: (d: { section: string; column: { index: number }; cell: { y: number; height: number } }) => {
-        if (d.section === 'body' && d.column.index === 0) { doc.setDrawColor(228, 230, 227); doc.setLineWidth(0.6); doc.line(L, d.cell.y + d.cell.height, R, d.cell.y + d.cell.height) }
-      },
-    })
-    let y = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 10
-
-    // total bar on the right, signatures on the left
-    const tw = 210
-    doc.setFillColor(...GREEN); doc.roundedRect(R - tw, y, tw, 26, 5, 5, 'F')
-    font(9.5, 'bold'); doc.setTextColor(255, 255, 255); doc.text('Amount received', R - tw + 10, y + 17); doc.text(`Rs. ${cell(r.amount, true)}`, R - 10, y + 17, { align: 'right' })
-    const sw = (R - tw - L - 30) / 2
-    font(7.5); grey(110); doc.setDrawColor(170); doc.setLineWidth(0.6)
-    ;['Received by (signature)', 'Customer signature'].forEach((s, i) => { const x = L + i * (sw + 15); doc.line(x, y + 24, x + sw, y + 24); doc.text(s, x, y + 35) })
-    y += 46
-    font(7.5); grey(140); doc.text('Thank you for supporting staff welfare! Please keep this receipt for your records.', L, y)
-    return y
-  }
-
-  doc.setFillColor(...INK); doc.rect(0, 0, W, 6, 'F'); doc.setFillColor(...GOLD); doc.rect(0, 6, W, 2.5, 'F')
-  const end = copy(30, 'CUSTOMER COPY')
-  if (end < H / 2 - 12) {
-    doc.setLineDashPattern([4, 4], 0); doc.setDrawColor(170); doc.setLineWidth(0.6); doc.line(16, H / 2, W - 16, H / 2); doc.setLineDashPattern([], 0)
-    font(7); grey(150); doc.text('cut here', W / 2, H / 2 - 4, { align: 'center' })
-    copy(H / 2 + 24, 'OFFICE COPY')
-  } else { doc.addPage(); doc.setFillColor(...INK); doc.rect(0, 0, W, 6, 'F'); doc.setFillColor(...GOLD); doc.rect(0, 6, W, 2.5, 'F'); copy(30, 'OFFICE COPY') }   // long orders: one copy per page
-  doc.setFillColor(...GOLD); doc.rect(0, H - 5, W, 5, 'F')
-  return doc
-}
 /** The round UGA mark (public/favicon.svg) as a PNG for jsPDF; null if it can't be drawn. */
 async function logoPng(): Promise<string | null> {
   try {
@@ -223,9 +133,9 @@ export async function buildInvoice(r: InvoiceData) {
         grey(70); doc.text(doc.splitTextToSize(v, pw - 24).slice(0, 2), x + 12, y)
       } else if (k) {
         font(8); grey(120); doc.text(k, x + 12, y)
-        font(9, 'bold'); doc.setTextColor(...ink); doc.text(doc.splitTextToSize(v, pw - 60)[0], x + 48, y)
+        doc.setTextColor(...ink); y += (fitText(doc, v, x + 48, y, pw - 58, 9, 'bold') - 1) * 9
       }
-      else { font(10, 'bold'); doc.setTextColor(...ink); doc.text(doc.splitTextToSize(v, pw - 24).slice(0, 1), x + 12, y) }
+      else { doc.setTextColor(...ink); y += (fitText(doc, v, x + 12, y, pw - 24, 10, 'bold') - 1) * 9.5 }
       y += k ? 14 : 15
     }
   }

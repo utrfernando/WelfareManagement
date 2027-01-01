@@ -965,4 +965,34 @@ await step('budget lines show planned, spent and waiting, and warn before an app
   assert.ok(Number((await db.query(`select count(*) from audit_logs where entity_type = 'event_budget_lines'`)).rows[0].count) >= 3)
 })
 
+await step('a receipt is emailed once, by people who take payments, and a wrong address can be corrected', async () => {
+  const boss = T                                                                                // T is the Super Admin by now
+  const vid = (await db.query(`select v.id from product_variants v join products p on p.id = v.product_id
+    where v.is_active and p.status = 'active' and v.stock_qty - v.reserved_qty >= 2 limit 1`)).rows[0].id
+  const sale = (paid) => one(boss, `select create_staff_sale($1::jsonb)`, [JSON.stringify({ customer: { full_name: 'Receipt Buyer', email: 'buyer@typo.lk', department: 'IT' }, items: [{ variant_id: vid, qty: 1 }], paid })])
+  const claim = (uid, id, resend = false, email = null) => one(uid, `select claim_receipt_email($1, $2, $3)`, [id, resend, email])
+  const unpaid = await sale(false), r = await sale(true)
+  await rejects(claim(boss, unpaid.order_id), /No payment has been recorded/)
+  await rejects(claim(X, r.order_id), /Permission denied/)
+  await rejects(claim(null, r.order_id))
+  const a = await claim(boss, r.order_id)
+  assert.equal(a.email, 'buyer@typo.lk'); assert.equal(a.receipt_no, r.receipt_no); assert.equal(a.items.length, 1); assert.ok(a.seller && a.org_name && a.received_by)
+  assert.deepEqual(await claim(boss, r.order_id), { already: true })                            // a second click while it is on its way
+  await rejects(as(X, `select finish_receipt_email($1, true)`, [a.id]), /Nothing to finish/)
+  await as(boss, `select finish_receipt_email($1, false, 'mailbox unavailable')`, [a.id])
+  const b = await claim(boss, r.order_id)                                                       // a failed one may go again
+  await as(boss, `select finish_receipt_email($1, true)`, [b.id])
+  await rejects(as(boss, `select finish_receipt_email($1, true)`, [b.id]), /Nothing to finish/)
+  assert.deepEqual(await claim(boss, r.order_id), { already: true })
+  await rejects(claim(boss, r.order_id, true, 'not an email'), /valid email/)
+  const c = await claim(boss, r.order_id, true, ' Buyer@Right.lk ')
+  assert.equal(c.email, 'buyer@right.lk')
+  assert.equal((await db.query(`select customer_email from orders where id = $1`, [r.order_id])).rows[0].customer_email, 'buyer@right.lk')
+  await claim(boss, r.order_id, true); await claim(boss, r.order_id, true)
+  await rejects(claim(boss, r.order_id, true), /several times/)
+  assert.deepEqual((await db.query(`select status from order_status_history where order_id = $1 and status in ('receipt_emailed','email_corrected') order by id`, [r.order_id])).rows.map((x) => x.status), ['receipt_emailed', 'email_corrected'])
+  await rejects(as(boss, `insert into receipt_emails (order_id, payment_id, receipt_no, email) select order_id, payment_id, 'X', 'x@x.lk' from receipt_emails limit 1`))
+  assert.equal((await as(X, `select * from receipt_emails`)).length, 0)
+})
+
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`)

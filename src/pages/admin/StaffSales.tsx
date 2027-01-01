@@ -1,13 +1,14 @@
 import { useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Banknote, Building2, Download,ExternalLink, FileText, HandCoins, MoreHorizontal, Package, PackagePlus, Plus, Printer, Receipt, ShoppingBag, Wallet } from 'lucide-react'
+import { Banknote, Building2, Download,ExternalLink, FileText, HandCoins, Mail, MoreHorizontal, Package, PackagePlus, Plus, Printer, Receipt, ShoppingBag, Wallet } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuth } from '@/lib/auth'
 import { rpc, supabase, unwrap } from '@/lib/supabase'
 import { useAction, useOrgName, useSettings } from '@/lib/hooks'
 import { exportExcel } from '@/lib/export'
 import { DOC_ORDER_SELECT, loadDocOrder, printInvoice, printReceipt, verifiedPayment, type DocOrder } from '@/lib/salesDocs'
+import { autoEmailReceipt, EmailReceiptDialog } from '@/components/receiptEmail'
 import { Badge, Button, Card, CardHeader, Checkbox, DataTable, Dialog, Dropdown, Field, Input, Notice, PageHeader, Select, StatCard, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger, useConfirm, type Column } from '@/components/ui'
 import { errMsg, fmtDate, money } from '@/lib/utils'
 import { SalesProfit } from './SalesProfit'
@@ -124,11 +125,14 @@ export default function StaffSales() {
   const ownInHand = (propStock.data ?? []).reduce((n, r) => n + r.in_hand, 0)
 
   const act = useAction(async (a: { kind: 'pay' | 'hand'; s: Sale }) => {
-    if (a.kind === 'pay') return rpc<string>('record_cash_payment', { p_order: a.s.id, p_amount: Number(a.s.total), p_collected_at: new Date().toISOString(), p_remarks: null })
+    if (a.kind === 'pay') return { id: a.s.id, receipt: await rpc<string>('record_cash_payment', { p_order: a.s.id, p_amount: Number(a.s.total), p_collected_at: new Date().toISOString(), p_remarks: null }) }
     await rpc('update_order_status', { p_order: a.s.id, p_status: 'delivered', p_note: 'Handed over' }); return null
-  }, { invalidate: inval, onDone: (r) => { if (r) offerReceipt(r) } })
+  }, { invalidate: inval, onDone: (r) => { if (r) offerReceipt(r.receipt, r.id) } })
 
-  function offerReceipt(receiptNo: string, orderId?: string) {
+  const [emailing, setEmailing] = useState<Sale | null>(null)
+  /** A payment was just taken: offer the printed receipt and email the buyer's copy. */
+  function offerReceipt(receiptNo: string, orderId: string) {
+    void autoEmailReceipt(orderId)
     toast.success(`Payment recorded · receipt ${receiptNo}`, { duration: 10_000, action: { label: 'Print receipt', onClick: () => void doc('receipt', orderId) } })
   }
   async function doc(kind: 'receipt' | 'invoice', id?: string, s?: Sale) {
@@ -167,6 +171,7 @@ export default function StaffSales() {
         {mine(s) && paid(s) && !handed(s) && can('orders', 'edit') && <Button size="sm" variant="secondary" onClick={() => handOver(s)} disabled={act.isPending}><HandCoins />Hand over</Button>}
         <Dropdown trigger={<Button size="icon" variant="ghost" className="size-8" aria-label="More actions"><MoreHorizontal /></Button>} items={[
           { label: <><Printer />Print receipt</>, onSelect: () => doc('receipt', undefined, s), hidden: !verifiedPayment(s) },
+          { label: <><Mail />Email receipt</>, onSelect: () => setEmailing(s), hidden: !mine(s) || s.payment_status !== 'paid' || !can('payments', 'create') },
           { label: <><FileText />{s.invoice_no ? `Reprint invoice ${s.invoice_no}` : 'Issue invoice'}</>, onSelect: () => doc('invoice', undefined, s), hidden: !mine(s) && !s.invoice_no },
           { label: <><Building2 />Change buyer's property</>, onSelect: () => setBuyerEdit(s), hidden: !hoStaff || !buyerReady || !can('orders', 'edit') },
           'sep',
@@ -268,6 +273,7 @@ export default function StaffSales() {
       </Tabs>
       {takeOpen && <TakeFromStoresDialog variants={variants.data ?? []} stock={stock.data ?? []} inval={inval} onClose={() => setTakeOpen(false)}
         forReady={issues.data?.ready ?? false} props={props.list} defaultFor={focus ?? props.ho?.id ?? ''} hoId={props.ho?.id ?? ''} />}
+      {emailing && <EmailReceiptDialog order={emailing} inval={inval} onClose={() => setEmailing(null)} />}
       {buyerEdit && <BuyerDialog sale={buyerEdit} props={props.list} current={buyerOf(buyerEdit)} inval={inval} onClose={() => setBuyerEdit(null)} />}
       {open && <NewSaleDialog variants={variants.data ?? []} known={sales.data?.rows ?? []} inHand={inHand} onClose={() => setOpen(false)} inval={inval} buyerReady={buyerReady} props={props.list} hoId={props.ho?.id ?? ''}
         defaultBuyer={ownProp ?? focus ?? props.ho?.id ?? ''} lockBuyer={!!ownProp}

@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { useAuth } from '@/lib/auth'
 import { rpc, signedUrl, supabase, unwrap } from '@/lib/supabase'
 import { useAction } from '@/lib/hooks'
+import { autoEmailReceipt } from '@/components/receiptEmail'
 import { Badge, Button, Card, DataTable, EmptyState, Notice, PageHeader, StatusBadge, Tabs, TabsList, TabsTrigger, useConfirm, type Column } from '@/components/ui'
 import { errMsg, fmtDateTime, money, titleCase } from '@/lib/utils'
 
@@ -25,14 +26,14 @@ export default function Payments() {
     if (viewProperty) s = s.eq('orders.property_id', viewProperty)
     return unwrap(await s) as unknown as Pay[]
   } })
-  const decide = useAction((a: { id: string; d: string; r: string }) => rpc('verify_payment', { p_payment: a.id, p_decision: a.d, p_remarks: a.r || null }),
-    { success: 'Payment updated', invalidate: [['payments'], ['orders'], ['dashboard-stats']] })
+  const decide = useAction(async (a: { id: string; d: string; r: string; order: string }) => { await rpc('verify_payment', { p_payment: a.id, p_decision: a.d, p_remarks: a.r || null }); return a },
+    { success: 'Payment updated', invalidate: [['payments'], ['orders'], ['dashboard-stats']], onDone: (a) => { if (a.d === 'verified') void autoEmailReceipt(a.order) } })
   const rows = (q.data ?? []).filter((p) => tab === 'pending' ? p.status === 'pending' : tab === 'all' ? true : p.status === tab)
   async function act(p: Pay, d: 'verified' | 'rejected') {
     const r = await confirm({ title: d === 'verified' ? `Verify ${money(p.amount)} from ${p.orders?.customer_name}?` : 'Reject this transfer?',
       description: d === 'verified' ? `Confirm you have seen reference "${p.transfer_reference}" for ${money(p.amount)} in the bank statement. The slip image alone is not proof.` : 'The customer will see your remarks and can upload a new slip.',
       withRemarks: true, destructive: d === 'rejected', confirmLabel: d === 'verified' ? 'Verify payment' : 'Reject' })
-    if (r) decide.mutate({ id: p.id, d, r: r.remarks })
+    if (r) decide.mutate({ id: p.id, d, r: r.remarks, order: p.order_id })
   }
   const cols: Column<Pay>[] = [
     { key: 'p', header: 'Payment', cell: (p) => <div><p className="font-medium">{p.payment_no}</p><p className="text-xs text-stone-500">{fmtDateTime(p.created_at)}</p></div> },

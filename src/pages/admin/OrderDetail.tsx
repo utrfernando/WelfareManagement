@@ -1,12 +1,13 @@
 import { useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Banknote, FileText, Paperclip, Printer, Undo2 } from 'lucide-react'
+import { Banknote, FileText, Mail, Paperclip, Printer, Undo2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuth } from '@/lib/auth'
 import { rpc, signedUrl, supabase, unwrap } from '@/lib/supabase'
 import { useAction, useOrgName, useSettings } from '@/lib/hooks'
 import { loadDocOrder, printInvoice, printReceipt } from '@/lib/salesDocs'
+import { autoEmailReceipt, EmailReceiptDialog } from '@/components/receiptEmail'
 import { Badge, Button, Card, CardBody, CardHeader, DescList, Dialog, EmptyState, Field, Input, LoadingBlock, Notice, PageHeader, Select, StatusBadge, Textarea, useConfirm } from '@/components/ui'
 import { errMsg, fmtDateTime, money, titleCase } from '@/lib/utils'
 
@@ -22,6 +23,7 @@ export default function OrderDetail() {
   const q = useQuery({ queryKey: key, queryFn: async () => unwrap(await supabase.from('orders').select('*, order_items(*), order_status_history(*), payments(*), order_refunds(*), customers(customer_no, welfare_member_id)').eq('id', id!).maybeSingle()) })
   const [cash, setCash] = useState(false)
   const [refund, setRefund] = useState(false)
+  const [emailing, setEmailing] = useState(false)
   const inval = [key, ['orders'], ['dashboard-stats'], ['payments']]
   const status = useAction((a: { s: string; note: string }) => rpc('update_order_status', { p_order: id, p_status: a.s, p_note: a.note || null }), { success: 'Order updated', invalidate: inval })
   if (q.isLoading) return <LoadingBlock rows={6} />
@@ -48,6 +50,7 @@ export default function OrderDetail() {
         description={<span className="flex flex-wrap items-center gap-2"><StatusBadge status={o.status} /><StatusBadge status={o.payment_status} /><span>Placed {fmtDateTime(o.created_at)}</span></span>}
         actions={<>
           {verified && <Button variant="outline" onClick={() => printDoc('receipt')}><Printer />Receipt</Button>}
+          {verified && o.status !== 'cancelled' && o.payment_status === 'paid' && (can('payments', 'create') || can('payments', 'approve')) && <Button variant="outline" onClick={() => setEmailing(true)}><Mail />Email receipt</Button>}
           {o.status !== 'cancelled' && <Button variant="outline" onClick={() => printDoc('invoice')}><FileText />{o.invoice_no ? 'Invoice' : 'Issue invoice'}</Button>}
           {can('payments', 'create') && o.status !== 'cancelled' && o.payment_status === 'unpaid' && <Button variant="outline" onClick={() => setCash(true)}><Banknote />Record cash payment</Button>}
           {can('payments', 'approve') && verified && ['paid', 'partially_refunded'].includes(o.payment_status) && <Button variant="outline" onClick={() => setRefund(true)}><Undo2 />Refund</Button>}
@@ -96,15 +99,16 @@ export default function OrderDetail() {
             <li key={h.id}><span className="font-medium">{titleCase(h.status)}</span> <span className="text-xs text-stone-500">{fmtDateTime(h.created_at)}</span>{h.note && <p className="text-xs text-stone-600">{h.note}</p>}</li>))}</ol>
         </CardBody></Card>
       </div>
-      {cash && <CashDialog order={o as { id: string; total: number; order_no: string }} onClose={() => setCash(false)} inval={inval} />}
+      {cash && <CashDialog order={o as { id: string; total: number; order_no: string }} onClose={() => setCash(false)} inval={inval} onPaid={() => void autoEmailReceipt(o.id, () => void q.refetch())} />}
+      {emailing && <EmailReceiptDialog order={o as { id: string; order_no: string; customer_name: string; customer_email: string; channel: string }} onClose={() => setEmailing(false)} inval={[...inval, ['staff-sales']]} />}
       {refund && <RefundDialog order={o as { id: string; total: number; order_no: string }} onClose={() => setRefund(false)} inval={inval} />}
     </div>
   )
 }
 
-function CashDialog({ order, onClose, inval }: { order: { id: string; total: number; order_no: string }; onClose: () => void; inval: unknown[][] }) {
+function CashDialog({ order, onClose, inval, onPaid }: { order: { id: string; total: number; order_no: string }; onClose: () => void; inval: unknown[][]; onPaid: () => void }) {
   const save = useAction((f: Record<string, string>) => rpc<string>('record_cash_payment', { p_order: order.id, p_amount: Number(f.amount), p_collected_at: new Date(f.at!).toISOString(), p_remarks: f.remarks || null }),
-    { invalidate: inval, onDone: (r) => { toast.success(`Cash recorded. Receipt ${r}`); onClose() } })
+    { invalidate: inval, onDone: (r) => { toast.success(`Cash recorded. Receipt ${r}`); onPaid(); onClose() } })
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()} title={`Record cash for ${order.order_no}`} description="You are recorded as the collecting staff member. A receipt number is generated."
       footer={<><Button variant="outline" onClick={onClose}>Cancel</Button><Button form="cash-form" loading={save.isPending}><FileText />Record & issue receipt</Button></>}>

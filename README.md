@@ -92,6 +92,9 @@ The app is a static site. Run `npm run build` and host `dist/` on any static hos
 * Add a single-page-app fallback so every path serves `index.html`. Netlify: `_redirects` with `/* /index.html 200`; Vercel rewrites work too.
 * Add the deployed URL to Supabase Auth's Site URL and redirect URLs.
 
+### Receipt emails (Vercel only)
+When a payment is recorded, `api/send-receipt.js` emails the receipt to the buyer from a Microsoft 365 mailbox (Microsoft Graph). It needs migration 0040 and four environment variables in Vercel (names and meanings are in `.env.example`); until they are set, nothing is sent and everything else works as before. In Microsoft Entra: register an app, give it the **application** permission Microsoft Graph > Mail.Send, grant admin consent, create a client secret, and limit the app to the one sending mailbox with an Exchange Online application access policy (`New-ApplicationAccessPolicy -AccessRight RestrictAccess`); without it the app could send as any mailbox.
+
 ---
 
 ## 4. How access control works
