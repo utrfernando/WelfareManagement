@@ -10,7 +10,8 @@ import { money } from '@/lib/utils'
 type Item = { order_id: string; share?: number; shareIn?: number; variant_id: string; qty: number; line_total: number; unit_cost: number | null; product_name: string
   orders: { status: string; payment_status: string; department: string | null } }
 type Variant = { id: string; avg_cost: number; stock_qty: number; reserved_qty: number; products: { name: string; public_price: number } }
-type Move = { variant_id: string; qty_change: number; unit_cost: number | null }
+type Move = { variant_id: string; qty_change: number; unit_cost: number | null; reason: string | null }
+const isDonation = (m: Move) => /^welfare donation/i.test(m.reason ?? '')
 
 export function SalesProfit() {
   // Head Office welfare activity: always every staff sale, whatever property is chosen in the header
@@ -24,8 +25,9 @@ export function SalesProfit() {
       const ids = [...new Set(items.map((i) => i.variant_id))]
       if (!ids.length) return { items, variants: [] as Variant[], moves: [] as Move[] }
       const variants = unwrap(await supabase.from('product_variants').select('id, avg_cost, stock_qty, reserved_qty, products(name, public_price)').in('id', ids)) as unknown as Variant[]
-      // stock received, less adjustments marked as corrections to a purchase (damaged or lost stock was still paid for)
-      const moves = unwrap(await supabase.from('inventory_movements').select('variant_id, qty_change, unit_cost').in('variant_id', ids).or('movement_type.eq.stock_in,and(movement_type.eq.adjustment,reason.ilike."purchase correction*")').limit(10000)) as Move[]
+      // stock received, less adjustments marked as corrections to a purchase (damaged or lost stock was still paid for),
+      // and adjustments marked as welfare donations, which are listed on their own line
+      const moves = unwrap(await supabase.from('inventory_movements').select('variant_id, qty_change, unit_cost, reason').in('variant_id', ids).or('movement_type.eq.stock_in,and(movement_type.eq.adjustment,reason.ilike."purchase correction*"),and(movement_type.eq.adjustment,reason.ilike."welfare donation*")').limit(10000)) as Move[]
       return { items, variants, moves }
     },
   })
@@ -40,7 +42,9 @@ export function SalesProfit() {
       return { qty, revenue, cost: c, profit: revenue - c, margin: revenue ? (revenue - c) / revenue : 0 }
     }
     const paid = items.filter((i) => i.orders.payment_status === 'paid')
-    const bought = { qty: moves.reduce((n, m) => n + m.qty_change, 0), cost: moves.reduce((n, m) => n + m.qty_change * Number(m.unit_cost ?? 0), 0) }
+    const buys = moves.filter((m) => !isDonation(m)), gifts = moves.filter(isDonation)
+    const donated = gifts.reduce((a, m) => ({ qty: a.qty - m.qty_change, cost: a.cost - m.qty_change * Number(m.unit_cost ?? vmap.get(m.variant_id)?.avg_cost ?? 0) }), { qty: 0, cost: 0 })
+    const bought = { qty: buys.reduce((n, m) => n + m.qty_change, 0), cost: buys.reduce((n, m) => n + m.qty_change * Number(m.unit_cost ?? 0), 0) }
     const unsold = variants.reduce((a, v) => { const n = v.stock_qty - v.reserved_qty; return { qty: a.qty + n, cost: a.cost + n * Number(v.avg_cost), value: a.value + n * Number(v.products.public_price) } }, { qty: 0, cost: 0, value: 0 })
     const depts = new Map<string, Item[]>()
     for (const i of items) { const k = i.orders.department ?? 'No department'; depts.set(k, [...(depts.get(k) ?? []), i]) }
@@ -48,7 +52,7 @@ export function SalesProfit() {
     const all = sum(items), collected = sum(paid, true)
     const early = items.filter((i) => i.orders.payment_status !== 'paid').reduce((n, i) => n + (i.shareIn ?? 0), 0) // sponsor paid before the buyer
     const cashIn = collected.revenue + early, sponsorOwes = items.reduce((n, i) => n + (i.share ?? 0) - (i.shareIn ?? 0), 0)
-    return { all, collected, cashIn, sponsorOwes, owed: all.revenue - cashIn - sponsorOwes, bought, unsold, byDept,
+    return { all, collected, cashIn, sponsorOwes, owed: all.revenue - cashIn - sponsorOwes, bought, donated, unsold, byDept,
       ifAllSold: all.revenue + unsold.value - bought.cost, cashPosition: cashIn - bought.cost }
   }, [q.data])
 
@@ -85,6 +89,7 @@ export function SalesProfit() {
             ['Cash collected so far', money(r.cashIn)],
             ['Still owed by buyers', money(r.owed)],
             ...(r.sponsorOwes ? [['Still owed by sponsors (Head Office)', money(r.sponsorOwes)] as [string, string]] : []),
+            ...(r.donated.qty ? [[`Donated by welfare (${r.donated.qty} items) at cost`, money(r.donated.cost)] as [string, string]] : []),
             [`Unsold stock (${r.unsold.qty} items) at cost`, money(r.unsold.cost)],
             ['Unsold stock at selling price', money(r.unsold.value)],
             [r.cashPosition >= 0 ? 'Cash ahead of spend' : 'Cash still to recover', money(Math.abs(r.cashPosition)), 'strong'],
