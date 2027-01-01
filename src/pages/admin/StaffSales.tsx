@@ -133,7 +133,7 @@ export default function StaffSales() {
   const [emailing, setEmailing] = useState<Sale | null>(null)
   /** A payment was just taken: offer the printed receipt and email the buyer's copy. */
   function offerReceipt(receiptNo: string, orderId: string) {
-    void autoEmailReceipt(orderId)
+    void autoEmailReceipt(orderId, () => void sales.refetch())
     toast.success(`Payment recorded · receipt ${receiptNo}`, { duration: 10_000, action: { label: 'Print receipt', onClick: () => void doc('receipt', orderId) } })
   }
   async function doc(kind: 'receipt' | 'invoice', id?: string, s?: Sale) {
@@ -173,7 +173,7 @@ export default function StaffSales() {
         <Dropdown trigger={<Button size="icon" variant="ghost" className="size-8" aria-label="More actions"><MoreHorizontal /></Button>} items={[
           { label: <><Printer />Print receipt</>, onSelect: () => doc('receipt', undefined, s), hidden: !verifiedPayment(s) },
           { label: <><Mail />Open in Outlook</>, onSelect: () => void openInOutlook(s.id, { org, seller, cc: settings.data?.receipt_cc }).then(() => sales.refetch()).catch((e) => toast.error(errMsg(e))), hidden: !mine(s) || s.payment_status !== 'paid' || !can('payments', 'create') },
-          { label: <><Send />Email receipt</>, onSelect: () => setEmailing(s), hidden: !sender || !mine(s) || s.payment_status !== 'paid' || !can('payments', 'create') },
+          { label: <><Send />Email invoice</>, onSelect: () => setEmailing(s), hidden: !sender || !mine(s) || s.payment_status !== 'paid' || !can('payments', 'create') },
           { label: <><FileText />{s.invoice_no ? `Reprint invoice ${s.invoice_no}` : 'Issue invoice'}</>, onSelect: () => doc('invoice', undefined, s), hidden: !mine(s) && !s.invoice_no },
           { label: <><Building2 />Change buyer's property</>, onSelect: () => setBuyerEdit(s), hidden: !hoStaff || !buyerReady || !can('orders', 'edit') },
           'sep',

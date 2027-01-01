@@ -1,4 +1,4 @@
-/* The payment receipt, drawn with jsPDF. Plain JavaScript with no browser features, because two
+/* The payment receipt and the invoice, drawn with jsPDF. Plain JavaScript with no browser features, because two
    places use it: the website (print / download) and api/send-receipt.js (the emailed copy). */
 
 const INK = [13, 15, 14], GREEN = [15, 119, 69], GOLD = [249, 194, 46]
@@ -19,8 +19,8 @@ function measure(doc, text, width, size, style, min = size - 1.5) {
 /** The people copied on every receipt (setting receipt_cc): each once, and never the buyer a second time. */
 export const copyTo = (list, buyer) => [...new Set(String(list ?? '').toLowerCase().split(/[,;\s]+/))].filter((a) => /^[^@\s<>"]+@[^@\s<>"]+\.[^@\s<>"]+$/.test(a) && a !== buyer.toLowerCase())
 
-/** Draws the receipt (customer and office copies, or the customer's alone) and returns the jsPDF document. */
-export async function buildReceipt(r, { copies = 2 } = {}) {
+/** Draws both copies of the receipt and returns the jsPDF document. */
+export async function buildReceipt(r) {
   const { jsPDF } = await import('jspdf')
   const autoTable = (await import('jspdf-autotable')).autoTable
   const doc = new jsPDF({ unit: 'pt', format: 'a4' })
@@ -101,13 +101,126 @@ export async function buildReceipt(r, { copies = 2 } = {}) {
 
   doc.setFillColor(...INK); doc.rect(0, 0, W, 6, 'F'); doc.setFillColor(...GOLD); doc.rect(0, 6, W, 2.5, 'F')
   const end = copy(30, 'CUSTOMER COPY')
-  if (copies === 1) { /* the emailed receipt: the customer's copy only */ }
-  else if (end < H / 2 - 12) {
+  if (end < H / 2 - 12) {
     doc.setLineDashPattern([4, 4], 0); doc.setDrawColor(170); doc.setLineWidth(0.6); doc.line(16, H / 2, W - 16, H / 2); doc.setLineDashPattern([], 0)
     font(7); grey(150); doc.text('cut here', W / 2, H / 2 - 4, { align: 'center' })
     copy(H / 2 + 24, 'OFFICE COPY')
   } else { doc.addPage(); doc.setFillColor(...INK); doc.rect(0, 0, W, 6, 'F'); doc.setFillColor(...GOLD); doc.rect(0, 6, W, 2.5, 'F'); copy(30, 'OFFICE COPY') }   // long orders: one copy per page
   doc.setFillColor(...GOLD); doc.rect(0, H - 5, W, 5, 'F')
+  return doc
+}
+
+/** Draws the invoice and returns the jsPDF document. */
+export async function buildInvoice(r) {
+  const { jsPDF } = await import('jspdf')
+  const autoTable = (await import('jspdf-autotable')).autoTable
+  const doc = new jsPDF({ unit: 'pt', format: 'a4' })
+  const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight(), L = 48, R = W - 48
+  const ink = INK, green = GREEN, gold = GOLD
+  const grey = (v) => doc.setTextColor(v, v, v)
+  const font = (size, style = 'normal') => { doc.setFont('helvetica', style); doc.setFontSize(size) }
+
+  // brand band
+  doc.setFillColor(...ink); doc.rect(0, 0, W, 8, 'F'); doc.setFillColor(...gold); doc.rect(0, 8, W, 3, 'F')
+
+  // header: logo + organisation, INVOICE on the right
+  const logo = LOGO
+  if (logo) doc.addImage(logo, 'PNG', L, 40, 46, 46, undefined, 'FAST')
+  const tx = logo ? L + 58 : L
+  font(16, 'bold'); doc.setTextColor(...ink); doc.text(r.orgName, tx, 60)
+  font(9); grey(110); doc.text('Staff welfare association · Merchandise', tx, 76)
+  font(30, 'bold'); doc.setTextColor(...green); doc.text('INVOICE', R, 66, { align: 'right' })
+  font(10); grey(90); doc.text(`No. ${r.invoiceNo}`, R, 84, { align: 'right' })
+
+  // panels: bill to | invoice details | amount
+  const top = 116, ph = 92, gap = 12, pw = (R - L - gap * 2) / 3
+  const panel = (i, title, rows, fill = [246, 247, 245]) => {
+    const x = L + i * (pw + gap)
+    doc.setFillColor(...fill); doc.roundedRect(x, top, pw, ph, 6, 6, 'F')
+    font(7.5, 'bold'); grey(120); doc.text(title.toUpperCase(), x + 12, top + 18)
+    let y = top + 34
+    for (const [k, v] of rows) {
+      if (!v) continue
+      if (k === '~') {   // a plain line across the panel (email), shrunk a little if long
+        let size = 8.5; font(size); while (size > 7 && doc.getTextWidth(v) > pw - 24) font(size -= 0.5)
+        grey(70); doc.text(doc.splitTextToSize(v, pw - 24).slice(0, 2), x + 12, y)
+      } else if (k) {
+        font(8); grey(120); doc.text(k, x + 12, y)
+        doc.setTextColor(...ink); y += (fitText(doc, v, x + 48, y, pw - 58, 9, 'bold') - 1) * 9
+      }
+      else { doc.setTextColor(...ink); y += (fitText(doc, v, x + 12, y, pw - 24, 10, 'bold') - 1) * 9.5 }
+      y += k ? 14 : 15
+    }
+  }
+  panel(0, 'Bill to', [['', r.customer], ['Dept', r.department], ['~', r.email]])
+  panel(1, 'Invoice details', [['Date', r.date], ['Order', r.orderNo], ['Seller', r.seller]])
+  {
+    const x = L + 2 * (pw + gap)
+    doc.setFillColor(...(r.paid ? green : ink)); doc.roundedRect(x, top, pw, ph, 6, 6, 'F')
+    font(7.5, 'bold'); doc.setTextColor(...(r.paid ? [220, 240, 228] : gold)); doc.text(r.paid ? 'PAID IN FULL' : 'AMOUNT DUE', x + 12, top + 18)
+    font(20, 'bold'); doc.setTextColor(255, 255, 255); doc.text(`Rs. ${money(r.total)}`, x + 12, top + 50)
+    font(8); doc.setTextColor(220, 225, 222)
+    doc.text(r.paid ? `Receipt ${r.paid.receiptNo} · ${r.paid.date}` : 'Pay in cash at the office', x + 12, top + 72)
+  }
+
+  // items
+  const details = r.items.map((i) => i.detail ?? '')
+  autoTable(doc, {
+    startY: top + ph + 24, margin: { left: L, right: W - R },
+    head: [['#', 'Item', 'Qty', 'Unit price (Rs.)', 'Amount (Rs.)']],
+    body: r.items.map((i, n) => [String(n + 1), i.name, String(i.qty), i.unit != null ? money(i.unit) : '', money(i.total)]),
+    theme: 'plain',
+    styles: { fontSize: 9.5, cellPadding: { top: 9, bottom: 9, left: 8, right: 8 }, textColor: ink, valign: 'top' },
+    headStyles: { fillColor: ink, textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 8.5 },
+    columnStyles: { 0: { cellWidth: 26, halign: 'center', textColor: [140, 140, 140] }, 1: { fontStyle: 'bold' }, 2: { halign: 'center', cellWidth: 44 }, 3: { halign: 'right', cellWidth: 100 }, 4: { halign: 'right', cellWidth: 100, fontStyle: 'bold' } },
+    didParseCell: (d) => {
+      if (d.section === 'body' && details[d.row.index]) d.cell.styles.minCellHeight = 40
+    },
+    didDrawCell: (d) => {
+      if (d.section !== 'body') return
+      if (d.column.index === 1 && details[d.row.index]) { font(8); grey(120); doc.text(details[d.row.index], d.cell.x + 8, d.cell.y + 30) }
+      if (d.column.index === 0) { doc.setDrawColor(228, 230, 227); doc.setLineWidth(0.6); doc.line(L, d.cell.y + d.cell.height, R, d.cell.y + d.cell.height) }
+    },
+  })
+  let y = doc.lastAutoTable.finalY + 18
+  if (y + 130 > H - 80) { doc.addPage(); y = 60 }   // keep totals and payment box off the footer
+
+  // totals
+  const sub = r.items.reduce((s, i) => s + i.total, 0)
+  const totalsTop = y - 12
+  const tw = 230, tx0 = R - tw
+  const line = (k, v, bold = false) => { font(bold ? 10 : 9, bold ? 'bold' : 'normal'); grey(bold ? 20 : 100); doc.text(k, tx0 + 10, y); doc.setTextColor(...ink); doc.text(v, R - 10, y, { align: 'right' }); y += 16 }
+  line('Subtotal', `Rs. ${money(sub)}`)
+  if (Math.abs(sub - r.total) > 0.004) line(sub > r.total ? 'Discount' : 'Adjustment', `Rs. ${money(r.total - sub)}`)
+  if (r.paid) line('Paid', `- Rs. ${money(r.total)}`)
+  y += 2
+  doc.setFillColor(...(r.paid ? green : gold)); doc.roundedRect(tx0, y - 4, tw, 32, 5, 5, 'F')
+  font(10.5, 'bold'); doc.setTextColor(...(r.paid ? [255, 255, 255] : ink))
+  doc.text(r.paid ? 'Balance due' : 'Total due', tx0 + 10, y + 16); doc.text(`Rs. ${money(r.paid ? 0 : r.total)}`, R - 10, y + 16, { align: 'right' })
+  const totalsBottom = y + 28
+
+  // left of totals: PAID stamp or how to pay
+  const lw = tx0 - L - 24, ly = totalsTop
+  void totalsBottom
+  if (r.paid) {
+    doc.setDrawColor(...green); doc.setLineWidth(2.2); doc.roundedRect(L + 6, ly + 4, 150, 64, 8, 8, 'S')
+    font(26, 'bold'); doc.setTextColor(...green); doc.text('PAID', L + 81, ly + 40, { align: 'center' })
+    font(8); doc.text(`${r.paid.date} · ${r.paid.receiptNo}`, L + 81, ly + 57, { align: 'center' })
+  } else {
+    doc.setFillColor(255, 249, 230); doc.roundedRect(L, ly, lw, 82, 6, 6, 'F'); doc.setFillColor(...gold); doc.rect(L, ly, 4, 82, 'F')
+    font(9.5, 'bold'); doc.setTextColor(...ink); doc.text('How to pay', L + 16, ly + 20)
+    font(8.5); grey(70)
+    doc.text(doc.splitTextToSize(`Pay in cash at the welfare office and quote invoice ${r.invoiceNo}. You'll get an official receipt when payment is received.`, lw - 30), L + 16, ly + 36)
+  }
+
+  // footer
+  const fy = H - 64
+  doc.setDrawColor(228, 230, 227); doc.setLineWidth(0.8); doc.line(L, fy, R, fy)
+  font(10, 'bold'); doc.setTextColor(...green); doc.text('Thank you for supporting staff welfare!', L, fy + 20)
+  font(8); grey(130); doc.text('Every purchase goes to welfare activities for our team.', L, fy + 33)
+  doc.text(`${r.orgName} · Issued ${new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Colombo' })}`, R, fy + 20, { align: 'right' })
+  doc.text('This is a computer-generated invoice.', R, fy + 33, { align: 'right' })
+  doc.setFillColor(...gold); doc.rect(0, H - 6, W, 6, 'F')
   return doc
 }
 

@@ -1,17 +1,17 @@
-// Emails a payment receipt (PDF attached) to the buyer, from the organisation's own Microsoft 365
+// When a payment is recorded, emails the paid invoice (PDF attached) to the buyer, from the organisation's own Microsoft 365
 // mailbox through Microsoft Graph.
 //
 // It has no database key: it calls the database as the signed-in person whose token arrives with
 // the request, and claim_receipt_email() (migration 0040) decides who may send, to which address,
-// and that an automatic receipt goes out once. The receipt is drawn here from the database's
+// and that an automatic email goes out once. The invoice is drawn here from the database's
 // figures; nothing in the email comes from the browser except a corrected address.
 //
 // Settings (Vercel > Project > Settings > Environment Variables; never in the code):
 //   MS_TENANT_ID, MS_CLIENT_ID, MS_CLIENT_SECRET   the Microsoft Entra app allowed to send
 //   RECEIPT_FROM                                    the mailbox it sends from
-// The people copied on every receipt are set on the website (System settings > Receipts).
+// The people copied on every receipt are set on the website (System settings > Receipts and invoices).
 // Until all four are set, nothing is sent and the website carries on as before.
-import { buildReceipt, copyTo } from '../src/lib/receiptDoc.js'
+import { buildInvoice, copyTo } from '../src/lib/receiptDoc.js'
 
 export const config = { maxDuration: 30 }
 
@@ -47,6 +47,15 @@ async function copyList(auth) {
   } catch (e) { console.error('send-receipt: could not read receipt_cc:', e.message); return '' }
 }
 
+/** The order's invoice number and date; the number is assigned now if it has none yet, and kept after that. */
+async function invoiceOf(auth, order) {
+  const no = await rpc(auth, 'issue_invoice', { p_order: order })
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/orders?id=eq.${order}&select=invoice_issued_at`, { signal: AbortSignal.timeout(8000), headers: { apikey: SUPABASE_KEY, authorization: auth } })
+  const at = res.ok ? (await res.json())[0]?.invoice_issued_at : null
+  if (!no || !at) throw new Error('The invoice number could not be read. Try again.')
+  return { no, at }
+}
+
 /** An error whose text is safe to show to staff; the details go to the Vercel log. */
 const mailError = (shown, detail) => { console.error('send-receipt:', shown, detail); return new Error(shown) }
 
@@ -76,12 +85,12 @@ export function emailHtml(r) {
 <table role="presentation" align="center" cellpadding="0" cellspacing="0" style="width:100%;max-width:560px;background:#ffffff;border-top:5px solid #f9c22e">
 <tr><td style="padding:28px 28px 8px">
 <p style="margin:0 0 16px">Dear ${esc(r.customer)},</p>
-<p style="margin:0 0 20px">Thank you for your purchase. We have received your payment, and your receipt is attached.</p>
+<p style="margin:0 0 20px">Thank you for your purchase. We have received your payment, and your paid invoice is attached.</p>
 <div style="background:#0f7745;color:#ffffff;padding:14px 18px;margin:0 0 16px"><span style="font-size:12px">Amount received</span><br><span style="font-size:24px;font-weight:700">${esc(rs(r.amount))}</span></div>
 <table role="presentation" cellpadding="0" cellspacing="0" style="font-size:14px">
-${row('Receipt no', esc(r.receipt_no))}${row('Order no', esc(r.order_no))}${row('Date', esc(day(r.paid_at, 'long')))}${row('Item', items)}${row('Payment method', esc(title(r.method)))}${row('Received by', esc(r.received_by))}
+${row('Invoice no', esc(r.invoice_no))}${row('Receipt no', esc(r.receipt_no))}${row('Order no', esc(r.order_no))}${row('Date paid', esc(day(r.paid_at, 'long')))}${row('Item', items)}${row('Payment method', esc(title(r.method)))}${row('Received by', esc(r.received_by))}
 </table>
-<p style="margin:20px 0 0">Please keep this receipt for your records.</p>
+<p style="margin:20px 0 0">Please keep this invoice for your records.</p>
 <p style="margin:16px 0 20px">Thank you for supporting staff welfare.<br><strong>${SIGN_OFF}</strong></p>
 </td></tr>
 <tr><td style="padding:14px 28px;border-top:1px solid #e4e6e3;color:#6b6f6c;font-size:12px">This is an automatic email. If any detail is incorrect, please reply to it.</td></tr>
@@ -90,14 +99,14 @@ ${row('Receipt no', esc(r.receipt_no))}${row('Order no', esc(r.order_no))}${row(
 
 const settings = () => ({ tenant: process.env.MS_TENANT_ID?.trim(), client: process.env.MS_CLIENT_ID?.trim(), secret: process.env.MS_CLIENT_SECRET?.trim(), from: process.env.RECEIPT_FROM?.trim() })
 
-/** Tells the website whether emails are set up (so it can show the Email receipt button). */
+/** Tells the website whether emails are set up (so it can show the Email invoice button). */
 export function GET() { return reply(200, { ready: Object.values(settings()).every(Boolean) }) }
 
 export async function POST(request) {
   const env = settings()
   const auth = request.headers.get('authorization') || ''
   if (!/^Bearer [\w.-]+$/.test(auth)) return reply(401, { error: 'Please sign in again.' })
-  if (!Object.values(env).every(Boolean)) return reply(503, { code: 'not_set_up', error: 'Receipt emails are not set up yet.' })
+  if (!Object.values(env).every(Boolean)) return reply(503, { code: 'not_set_up', error: 'Invoice emails are not set up yet.' })
 
   const body = await request.json().catch(() => null)
   if (!UUID.test(body?.order_id ?? '')) return reply(400, { error: 'Order not found' })
@@ -110,15 +119,17 @@ export async function POST(request) {
 
   const finish = (ok, error) => rpc(auth, 'finish_receipt_email', { p_id: r.id, p_ok: ok, p_error: error ?? null }).catch((e) => console.error('send-receipt: could not save the result:', e.message))
   try {
-    const pdf = await buildReceipt({ orgName: r.org_name || 'UGA Arena', receiptNo: r.receipt_no, orderNo: r.order_no, date: day(r.paid_at, 'short'), customer: r.customer, department: r.department,
-      email: r.email, method: title(r.method), amount: Number(r.amount), seller: r.seller, receivedBy: r.received_by,
-      items: r.items.map((i) => ({ name: i.name, detail: [i.size && `Size ${i.size}`, i.colour].filter(Boolean).join(' · ') || undefined, qty: i.qty, unit: Number(i.unit), total: Number(i.total) })) }, { copies: 1 })
+    const invoice = await invoiceOf(auth, body.order_id)
+    r.invoice_no = invoice.no
+    const pdf = await buildInvoice({ orgName: r.org_name || 'UGA Arena', invoiceNo: invoice.no, orderNo: r.order_no, date: day(invoice.at, 'short'), customer: r.customer, department: r.department,
+      email: r.email, seller: r.seller, total: Number(r.amount), paid: { receiptNo: r.receipt_no, date: day(r.paid_at, 'short') },
+      items: r.items.map((i) => ({ name: i.name, detail: [i.size && `Size ${i.size}`, i.colour].filter(Boolean).join(' · ') || undefined, qty: i.qty, unit: Number(i.unit), total: Number(i.total) })) })
     await sendMail(env, await graphToken(env), {
-      subject: `Payment receipt ${r.receipt_no} | Order ${r.order_no}`,
+      subject: `Invoice ${r.invoice_no} (paid) | Order ${r.order_no}`,
       body: { contentType: 'HTML', content: emailHtml(r) },
       toRecipients: [{ emailAddress: { address: r.email, name: r.customer } }],
       ccRecipients: copyTo(await copyList(auth), r.email).map((address) => ({ emailAddress: { address } })),
-      attachments: [{ '@odata.type': '#microsoft.graph.fileAttachment', name: `receipt-${r.receipt_no}.pdf`, contentType: 'application/pdf', contentBytes: Buffer.from(pdf.output('arraybuffer')).toString('base64') }],
+      attachments: [{ '@odata.type': '#microsoft.graph.fileAttachment', name: `invoice-${r.invoice_no}.pdf`, contentType: 'application/pdf', contentBytes: Buffer.from(pdf.output('arraybuffer')).toString('base64') }],
     })
   } catch (e) {
     const shown = e.name === 'TimeoutError' ? 'Microsoft took too long to answer. Check the Sent folder before sending again.' : e.name === 'Error' ? e.message : 'The email could not be sent. Try again later.'

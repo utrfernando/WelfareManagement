@@ -4,8 +4,13 @@ export type DocItem = { name: string; detail?: string; qty: number; unit?: numbe
 export type ReceiptData = { orgName: string; receiptNo: string; orderNo: string; date: string; customer: string; method: string; amount: number
   items: DocItem[]; department?: string | null; email?: string | null; seller?: string | null; receivedBy?: string | null }
 
-/** Draws the receipt: customer and office copies, or the customer's alone (copies: 1). */
-export function buildReceipt(r: ReceiptData, opts?: { copies?: 1 | 2 }): Promise<jsPDF>
+/** Draws the receipt: customer and office copies. */
+export function buildReceipt(r: ReceiptData): Promise<jsPDF>
+export type InvoiceData = { orgName: string; invoiceNo: string; orderNo: string; date: string; customer: string; email?: string | null; department?: string | null
+  seller?: string | null; items: DocItem[]; total: number; paid?: { receiptNo: string; date: string } | null }
+
+/** Draws the invoice: amount due, or settled when it is paid. */
+export function buildInvoice(r: InvoiceData): Promise<jsPDF>
 /** Addresses to copy from the receipt_cc setting, without repeats, bad entries or the buyer. */
 export function copyTo(list: unknown, buyer: string): string[]
 /** Writes text so none of it is lost (shrinks, then wraps at 9 pt spacing); returns the number of lines. */

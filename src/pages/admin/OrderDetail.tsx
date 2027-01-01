@@ -55,7 +55,7 @@ export default function OrderDetail() {
         actions={<>
           {verified && <Button variant="outline" onClick={() => printDoc('receipt')}><Printer />Receipt</Button>}
           {mayEmail && <Button variant="outline" onClick={() => openInOutlook(o!.id, { org, seller, cc: settings?.receipt_cc }).then(() => q.refetch()).catch((e) => toast.error(errMsg(e)))}><Mail />Open in Outlook</Button>}
-          {mayEmail && sender && <Button variant="outline" onClick={() => setEmailing(true)}><Send />Email receipt</Button>}
+          {mayEmail && sender && <Button variant="outline" onClick={() => setEmailing(true)}><Send />Email invoice</Button>}
           {o.status !== 'cancelled' && <Button variant="outline" onClick={() => printDoc('invoice')}><FileText />{o.invoice_no ? 'Invoice' : 'Issue invoice'}</Button>}
           {can('payments', 'create') && o.status !== 'cancelled' && o.payment_status === 'unpaid' && <Button variant="outline" onClick={() => setCash(true)}><Banknote />Record cash payment</Button>}
           {can('payments', 'approve') && verified && ['paid', 'partially_refunded'].includes(o.payment_status) && <Button variant="outline" onClick={() => setRefund(true)}><Undo2 />Refund</Button>}
