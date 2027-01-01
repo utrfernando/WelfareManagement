@@ -172,7 +172,7 @@ export default function StaffSales() {
         {mine(s) && paid(s) && !handed(s) && can('orders', 'edit') && <Button size="sm" variant="secondary" onClick={() => handOver(s)} disabled={act.isPending}><HandCoins />Hand over</Button>}
         <Dropdown trigger={<Button size="icon" variant="ghost" className="size-8" aria-label="More actions"><MoreHorizontal /></Button>} items={[
           { label: <><Printer />Print receipt</>, onSelect: () => doc('receipt', undefined, s), hidden: !verifiedPayment(s) },
-          { label: <><Mail />Open in Outlook</>, onSelect: () => void openInOutlook(s.id, { org, seller, cc: settings.data?.receipt_cc }).catch((e) => toast.error(errMsg(e))), hidden: !mine(s) || s.payment_status !== 'paid' || !can('payments', 'create') },
+          { label: <><Mail />Open in Outlook</>, onSelect: () => void openInOutlook(s.id, { org, seller, cc: settings.data?.receipt_cc }).then(() => sales.refetch()).catch((e) => toast.error(errMsg(e))), hidden: !mine(s) || s.payment_status !== 'paid' || !can('payments', 'create') },
           { label: <><Send />Email receipt</>, onSelect: () => setEmailing(s), hidden: !sender || !mine(s) || s.payment_status !== 'paid' || !can('payments', 'create') },
           { label: <><FileText />{s.invoice_no ? `Reprint invoice ${s.invoice_no}` : 'Issue invoice'}</>, onSelect: () => doc('invoice', undefined, s), hidden: !mine(s) && !s.invoice_no },
           { label: <><Building2 />Change buyer's property</>, onSelect: () => setBuyerEdit(s), hidden: !hoStaff || !buyerReady || !can('orders', 'edit') },

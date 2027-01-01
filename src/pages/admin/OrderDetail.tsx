@@ -54,7 +54,7 @@ export default function OrderDetail() {
         description={<span className="flex flex-wrap items-center gap-2"><StatusBadge status={o.status} /><StatusBadge status={o.payment_status} /><span>Placed {fmtDateTime(o.created_at)}</span></span>}
         actions={<>
           {verified && <Button variant="outline" onClick={() => printDoc('receipt')}><Printer />Receipt</Button>}
-          {mayEmail && <Button variant="outline" onClick={() => openInOutlook(o!.id, { org, seller, cc: settings?.receipt_cc }).catch((e) => toast.error(errMsg(e)))}><Mail />Open in Outlook</Button>}
+          {mayEmail && <Button variant="outline" onClick={() => openInOutlook(o!.id, { org, seller, cc: settings?.receipt_cc }).then(() => q.refetch()).catch((e) => toast.error(errMsg(e)))}><Mail />Open in Outlook</Button>}
           {mayEmail && sender && <Button variant="outline" onClick={() => setEmailing(true)}><Send />Email receipt</Button>}
           {o.status !== 'cancelled' && <Button variant="outline" onClick={() => printDoc('invoice')}><FileText />{o.invoice_no ? 'Invoice' : 'Issue invoice'}</Button>}
           {can('payments', 'create') && o.status !== 'cancelled' && o.payment_status === 'unpaid' && <Button variant="outline" onClick={() => setCash(true)}><Banknote />Record cash payment</Button>}
