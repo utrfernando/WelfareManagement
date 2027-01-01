@@ -122,7 +122,7 @@ export default function App() {
           <Route index element={<Dashboard />} />
           <Route path="profile" element={<MyProfile />} />
           <Route path="notifications" element={<Notifications />} />
-          <Route path="members" element={<Guard need={[['members', 'view']]}><Members /></Guard>} />
+          <Route path="members/:view?" element={<Guard need={[['members', 'view']]}><Members /></Guard>} />
           <Route path="committees" element={<Guard need={[['committees', 'view']]}><Committees /></Guard>} />
           <Route path="organisation" element={<OrgChart />} />
         <Route path="notices" element={<Guard need={[['committees', 'view']]}><NoticesAdmin /></Guard>} />

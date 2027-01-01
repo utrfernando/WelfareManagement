@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
+import { useNavigate, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { Download, FileSpreadsheet, MoreHorizontal, Plus, Upload, UserCheck } from 'lucide-react'
 import { toast } from 'sonner'
@@ -19,6 +20,8 @@ export type Member = {
 
 export default function Members() {
   const { can, viewProperty } = useAuth()
+  // /admin/members/collections opens the Collections tab, so the link can be shared
+  const { view } = useParams(), nav = useNavigate()
   const [status, setStatus] = useState('active')
   const [dept, setDept] = useState('')
   const [editing, setEditing] = useState<Member | 'new' | null>(null)
@@ -64,7 +67,8 @@ export default function Members() {
           {can('members', 'create') && <Button variant="outline" onClick={() => setImportOpen(true)}><Upload />Import</Button>}
           {can('members', 'create') && <Button onClick={() => setEditing('new')}><Plus />Add member</Button>}
         </>} />
-      <Tabs defaultValue="directory">
+      <Tabs value={view === 'collections' && !noFunds ? 'funds' : view === 'verification' && can('members', 'approve') ? 'verify' : 'directory'}
+        onValueChange={(v) => nav(v === 'funds' ? '/admin/members/collections' : v === 'verify' ? '/admin/members/verification' : '/admin/members', { replace: true })}>
         {(can('members', 'approve') || !noFunds) && <TabsList className="print:hidden"><TabsTrigger value="directory">Directory</TabsTrigger>{!noFunds && <TabsTrigger value="funds">Collections</TabsTrigger>}
           {can('members', 'approve') && <TabsTrigger value="verify">Store member verification</TabsTrigger>}</TabsList>}
         <TabsContent value="directory">
