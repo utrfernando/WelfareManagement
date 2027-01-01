@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Banknote, Building2, Download,ExternalLink, FileText, HandCoins, Mail, MoreHorizontal, Package, PackagePlus, Plus, Printer, Receipt, Send, ShoppingBag, Wallet } from 'lucide-react'
+import { Banknote, Building2, Download,ExternalLink, FileText, HandCoins, Mail, MoreHorizontal, Package, PackagePlus, Plus, Printer, Receipt, Send, Share2, ShoppingBag, Wallet } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuth } from '@/lib/auth'
 import { rpc, supabase, unwrap } from '@/lib/supabase'
 import { useAction, useOrgName, useSettings } from '@/lib/hooks'
-import { exportExcel } from '@/lib/export'
+import { exportExcel, exportPdf } from '@/lib/export'
+import { SharePictureDialog } from '@/components/sharePicture'
 import { DOC_ORDER_SELECT, loadDocOrder, printInvoice, printReceipt, verifiedPayment, type DocOrder } from '@/lib/salesDocs'
 import { useSponsorShares } from '@/components/orderSponsor'
 import { autoEmailReceipt, EmailReceiptDialog, openInOutlook, useMailSender } from '@/components/receiptEmail'
@@ -96,7 +97,12 @@ export default function StaffSales() {
   const received = sent.reduce((n, r) => n + r.qty, 0)
   const [open, setOpen] = useState(false)
   const [takeOpen, setTakeOpen] = useState(false)
-  const [tab, setTab] = useState<Tab>('sales')
+  const [shareOpen, setShareOpen] = useState(false)
+  // each tab has its own address, e.g. /admin/sales/profit, so a link or a refresh opens the same tab
+  const { view } = useParams()
+  const asked = Object.keys(TAB_TITLES).includes(view ?? '') ? view as Tab : 'sales'
+  const tab: Tab = asked === 'profit' && !(hoStaff && seeProfit) ? 'sales' : asked
+  const setTab = (v: Tab) => nav(v === 'sales' ? '/admin/sales' : `/admin/sales/${v}`, { replace: true })
   function printPage() {
     // the browser offers the page title as the PDF file name
     const old = document.title
@@ -216,6 +222,7 @@ export default function StaffSales() {
             : 'Umbrella sales to staff at every property: who bought, who has paid, and what has been sent and handed over.')
           : `Umbrellas bought by ${myProps} staff: who ordered, who has paid, and how many are still to collect and hand over.`}
         actions={<>
+          {all.length > 0 && <Button variant="outline" onClick={() => setShareOpen(true)}><Share2 />Share</Button>}
           <Button variant="outline" onClick={printPage}><Printer />Print</Button>
           {can('orders', 'export') && <Button variant="outline" onClick={exportList}><Download />Export Excel</Button>}
           {hoStaff && (can('orders', 'create') || can('inventory', 'edit')) && <Button variant="outline" onClick={() => setTakeOpen(true)}><PackagePlus />Take from stores</Button>}
@@ -248,6 +255,7 @@ export default function StaffSales() {
       </div>}
       {shares.some((s) => !s.paid && all.some((x) => x.id === s.order_id)) && <div className="mb-6 print:hidden"><Notice tone="warn"><b>Owed by sponsors: {money(shares.filter((s) => !s.paid && all.some((x) => x.id === s.order_id)).reduce((n, s) => n + Number(s.amount), 0))}</b>
         {shares.filter((s) => !s.paid && all.some((x) => x.id === s.order_id)).map((s) => <button key={s.order_id} type="button" className="block cursor-pointer text-left underline" onClick={() => nav(`/admin/orders/${s.order_id}`)}>{s.sponsor} owes {money(s.amount)} for {s.customer_name} ({s.order_no})</button>)}</Notice></div>}
+      {shareOpen && <ShareSalesDialog sales={all} props={byProperty.map((r) => r.p)} buyerOf={buyerOf} only={focus ? myProps : ''} onClose={() => setShareOpen(false)} />}
       <Tabs value={propView && (tab === 'property' || tab === 'profit') ? 'sales' : tab} onValueChange={(v) => setTab(v as Tab)}>
         <TabsList className="print:hidden"><TabsTrigger value="sales">{!propView ? 'All sales' : hoStaff ? 'Sales' : 'Our staff'}</TabsTrigger>{!propView && <TabsTrigger value="property">By property</TabsTrigger>}
           {issues.data?.ready && <TabsTrigger value="sent">{propView ? 'Received from Head Office' : 'Sent to properties'}</TabsTrigger>}<TabsTrigger value="pending">Pending by department</TabsTrigger>
@@ -428,6 +436,40 @@ function usePropertyHand(property: string | null, variantId: string) {
   const q = useQuery({ queryKey: ['counter-stock', 'property', property], enabled: !!property, retry: false,
     queryFn: () => rpc<{ variant_id: string; received: number; handed: number; in_hand: number }[]>('property_counter_stock', { p_property: property }) })
   return property ? Math.max(0, q.data?.find((r) => r.variant_id === variantId)?.in_hand ?? 0) : 0
+}
+
+/** A picture (or PDF) of who still has to pay, for everyone or for one property's WhatsApp group. */
+function ShareSalesDialog({ sales, props, buyerOf, only, onClose }: { sales: Sale[]; props: Prop[]; buyerOf: (s: Sale) => string; only: string; onClose: () => void }) {
+  const { can } = useAuth()
+  const [prop, setProp] = useState('')
+  const [who, setWho] = useState<'due' | 'all'>('due')
+  const list = sales.filter((s) => !prop || buyerOf(s) === prop)
+  // one line for each person, however many times they bought (by name and department: several people can share an email address)
+  const people = new Map<string, { name: string; dept: string; qty: number; dueQty: number; total: number; owes: number }>()
+  for (const s of [...list].sort((a, b) => a.customer_name.localeCompare(b.customer_name))) {
+    const k = `${s.customer_name.trim().replace(/\s+/g, ' ')}|${s.department ?? ''}|${buyerOf(s)}`.toLowerCase()
+    const p = people.get(k) ?? { name: s.customer_name, dept: s.department ?? props.find((x) => x.id === buyerOf(s))?.name ?? '', qty: 0, dueQty: 0, total: 0, owes: 0 }
+    p.qty += qty(s); p.total += Number(s.total)
+    if (!paid(s)) { p.owes += Number(s.total); p.dueQty += qty(s) }
+    people.set(k, p)
+  }
+  const everyone = [...people.values()], debtors = everyone.filter((p) => p.owes > 0), rows = who === 'due' ? debtors : everyone
+  const outstanding = debtors.reduce((n, p) => n + p.owes, 0), collected = everyone.reduce((n, p) => n + p.total, 0) - outstanding
+  const items = [...new Set(list.flatMap((s) => s.order_items.map((i) => i.product_name)))], place = only || props.find((p) => p.id === prop)?.name
+  const title = `${items.length === 1 ? `${items[0]} sales` : 'Staff sales'}${place ? ` - ${place}` : ''}`
+  const count = (n: number) => `${n} ${n === 1 ? 'item' : 'items'}`
+  const pdf = () => exportPdf({ module: 'orders', title, orgName: 'Welfare Society of Uga Resorts', summary: [['Collected', money(collected)], ['Still to pay', money(outstanding)], ['People still to pay', `${debtors.length} of ${everyone.length}`]],
+    sections: [{ columns: [{ header: 'Employee', key: 'name' }, { header: 'Department', key: 'dept' }, { header: 'Items', key: 'qty' }, { header: 'Amount', key: 'total', money: true }, { header: 'Still to pay', key: 'owes', money: true }], rows }] })
+  return (
+    <SharePictureDialog onClose={onClose} onPdf={can('orders', 'export') ? pdf : undefined}
+      picture={{ title, collected, outstanding, progress: `${everyone.length - debtors.length} of ${everyone.length} people have paid`,
+        rows: rows.map((p) => ({ name: p.name, note: [p.dept, count(p.owes ? p.dueQty : p.qty)].filter(Boolean).join(' · '), owes: p.owes })) }}>
+      <div className="mb-4 grid gap-3 sm:grid-cols-2">
+        {!only && <Field label="Whose staff"><Select value={prop} onChange={(e) => setProp(e.target.value)}><option value="">Everyone</option>{props.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</Select></Field>}
+        <Field label="Show"><Select value={who} onChange={(e) => setWho(e.target.value as 'due' | 'all')}><option value="due">Only people who still owe</option><option value="all">Paid and not paid</option></Select></Field>
+      </div>
+    </SharePictureDialog>
+  )
 }
 
 function TakeFromStoresDialog({ variants, stock, inval, onClose, forReady, props, defaultFor, hoId }: { variants: Variant[]; stock: StockRow[]; inval: unknown[][]; onClose: () => void

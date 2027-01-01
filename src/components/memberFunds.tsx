@@ -1,13 +1,13 @@
 /* Money the welfare members put together: who has paid and what each person still owes (migration 0046). */
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Banknote, CheckCircle2, Coins, Download, FileText, HandCoins, ImageDown, MessageCircle, Pencil, PiggyBank, Plus, Share2, Wallet } from 'lucide-react'
+import { Banknote, CheckCircle2, Coins, Download, HandCoins, MessageCircle, Pencil, PiggyBank, Plus, Share2, Wallet } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuth } from '@/lib/auth'
 import { rpc } from '@/lib/supabase'
 import { useAction } from '@/lib/hooks'
-import { download, exportExcel, exportPdf } from '@/lib/export'
-import { fundPicture } from '@/lib/fundPicture'
+import { exportExcel, exportPdf } from '@/lib/export'
+import { SharePictureDialog } from '@/components/sharePicture'
 import { Avatar, Button, Card, Checkbox, Dialog, EmptyState, ErrorState, Field, Input, Notice, Select, Spinner, StatCard } from '@/components/ui'
 import { cn, errMsg, fmtDate, money, today } from '@/lib/utils'
 
@@ -123,39 +123,15 @@ export function MemberFunds({ members }: { members: MemberRow[] }) {
   )
 }
 
-/** A picture of the list to send on WhatsApp, and a PDF to print. */
 function ShareDialog({ fund, onClose }: { fund: Fund; onClose: () => void }) {
   const { can } = useAuth()
-  const [pic, setPic] = useState<{ blob: Blob; url: string } | null>(null)
-  const [error, setError] = useState('')
-  useEffect(() => {
-    let url = '', gone = false
-    fundPicture(fund.name, fund.people).then((blob) => { if (!gone) { url = URL.createObjectURL(blob); setPic({ blob, url }) } }, (e) => setError(errMsg(e)))
-    return () => { gone = true; if (url) URL.revokeObjectURL(url) }
-  }, [fund])
-  const name = `${fund.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}-${today()}.png`
-  const file = pic && new File([pic.blob], name, { type: 'image/png' })
-  const canShare = !!file && !!navigator.canShare?.({ files: [file] })
-  const copy = async () => {
-    try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': pic!.blob })]); toast.success('Picture copied. Open the WhatsApp chat and press Ctrl + V.') }
-    catch { download(pic!.blob, name); toast.success('Picture saved in Downloads. Attach it in WhatsApp.') }
-  }
+  const collected = fund.people.reduce((n, p) => n + p.paid, 0), outstanding = fund.people.reduce((n, p) => n + owes(p), 0)
   const pdf = () => exportPdf({ module: 'members', title: fund.name, orgName: 'Welfare Society of Uga Resorts',
-    summary: [['To collect', money(fund.people.reduce((n, p) => n + p.due, 0))], ['Collected', money(fund.people.reduce((n, p) => n + p.paid, 0))], ['Still to pay', money(fund.people.reduce((n, p) => n + owes(p), 0))]],
+    summary: [['To collect', money(fund.people.reduce((n, p) => n + p.due, 0))], ['Collected', money(collected)], ['Still to pay', money(outstanding)]],
     sections: [{ columns: [{ header: 'Member', key: 'name' }, { header: 'Department', key: 'department' }, { header: 'To pay', key: 'due', money: true }, { header: 'Paid', key: 'paid', money: true }, { header: 'Outstanding', key: 'owes', money: true }, { header: 'Paid on', key: 'on' }],
-      rows: fund.people.map((p) => ({ ...p, owes: owes(p), on: p.payments.map((x) => fmtDate(x.paid_on)).join(', ') })) }] }).catch((e) => toast.error(errMsg(e)))
-  return (
-    <Dialog open onOpenChange={(o) => !o && onClose()} title="Share or print" description="Send the picture on WhatsApp, or save a PDF to print."
-      footer={<div className="flex flex-wrap justify-end gap-2">
-        {can('members', 'export') && <Button variant="outline" onClick={pdf}><FileText />PDF to print</Button>}
-        <Button variant="outline" disabled={!pic} onClick={() => download(pic!.blob, name)}><ImageDown />Save picture</Button>
-        {canShare && <Button variant="outline" onClick={() => navigator.share({ files: [file!], title: fund.name }).catch((e: Error) => { if (e.name !== 'AbortError') toast.error(errMsg(e)) })}><Share2 />Share</Button>}
-        <Button disabled={!pic} onClick={copy}><MessageCircle />Copy picture</Button>
-      </div>}>
-      {error ? <Notice tone="warn">{error}</Notice> : pic ? <img src={pic.url} alt={`${fund.name}: who has paid and who still owes`} className="mx-auto w-full max-w-sm rounded-2xl border border-ink/10" />
-        : <div className="flex justify-center py-16"><Spinner className="size-7" /></div>}
-    </Dialog>
-  )
+      rows: fund.people.map((p) => ({ ...p, owes: owes(p), on: p.payments.map((x) => fmtDate(x.paid_on)).join(', ') })) }] })
+  return <SharePictureDialog onClose={onClose} onPdf={can('members', 'export') ? pdf : undefined}
+    picture={{ title: fund.name, collected, outstanding, progress: `${fund.people.filter((p) => !owes(p)).length} of ${fund.people.length} have paid`, rows: fund.people.map((p) => ({ name: p.name, owes: owes(p) })) }} />
 }
 
 function PayDialog({ fund, start, onClose }: { fund: Fund; start: string[]; onClose: () => void }) {

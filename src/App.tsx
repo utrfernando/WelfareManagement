@@ -78,7 +78,7 @@ function RequireStaff({ children }: { children: ReactNode }) {
   const { loading, session, staff } = useAuth()
   const loc = useLocation()
   if (loading) return <Loading />
-  if (!session) return <Navigate to="/admin/login" replace state={{ from: loc.pathname }} />
+  if (!session) return <Navigate to="/admin/login" replace state={{ from: loc.pathname + loc.search }} />
   if (!staff || staff.status !== 'active') return <Navigate to="/admin/login?inactive=1" replace />
   return <>{children}</>
 }
@@ -137,7 +137,7 @@ export default function App() {
           <Route path="products" element={<Guard need={[['merchandise', 'view']]}><Products /></Guard>} />
           <Route path="orders" element={<Guard need={[['orders', 'view']]}><Orders /></Guard>} />
           <Route path="orders/:id" element={<Guard need={[['orders', 'view']]}><OrderDetail /></Guard>} />
-          <Route path="sales" element={<Guard need={[['orders', 'view']]}><StaffSales /></Guard>} />
+          <Route path="sales/:view?" element={<Guard need={[['orders', 'view']]}><StaffSales /></Guard>} />
           <Route path="payments" element={<Guard need={[['payments', 'view']]}><Payments /></Guard>} />
           <Route path="inventory" element={<Guard need={[['inventory', 'view']]}><Inventory /></Guard>} />
           <Route path="reports" element={<Guard need={[['reports', 'view'], ['financial_management', 'view']]}><Reports /></Guard>} />

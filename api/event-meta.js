@@ -46,7 +46,7 @@ export default async function handler(req) {
       if (!/^[a-z0-9-]{1,60}$/.test(propKey)) { reason = 'bad-property'; return html(page, 'no-cache') }
       const pr = await lookup('public_properties?select=code,name')
       reason = `property-${pr.status}`
-      const p = pr.ok ? (await pr.json()).find((x) => propertySlug(x.name) === propKey || x.code.toLowerCase() === propKey) : null
+      const p = pr.ok ? (await pr.json()).find((x) => propertySlug(x.name) === propKey.replace(/^(uga|the)-/, '') || x.code.toLowerCase() === propKey) : null
       if (!p) return html(page, 'no-cache')
       reason = 'ok'
       return html(withTags(page, { title: `${p.name} staff welfare`, desc: `Events, committee and notices for everyone at ${p.name}.`,
