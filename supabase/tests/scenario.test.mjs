@@ -1121,4 +1121,39 @@ await step('Head Office hand, properties and stores are counted separately (0045
   assert.deepEqual(await cs(), d)
 })
 
+await step('members collect money together: who paid, who still owes, and one income entry per payment', async () => {
+  const add = (n, p = HO) => one(T, `select upsert_member(null, $1::jsonb)`, [JSON.stringify({ full_name: n, email: n.toLowerCase().replace(/ /g, '.') + '@fund.lk', status: 'active', membership_start: '2026-04-01', property_id: p })])
+  for (const n of ['Fund One', 'Fund Two', 'Fund Three']) await add(n)
+  await add('Fund Riva', RIVA)
+  const id = async (n) => (await db.query(`select id from welfare_members where full_name = $1`, [n])).rows[0].id
+  const [a, b, c, riva] = [await id('Fund One'), await id('Fund Two'), await id('Fund Three'), await id('Fund Riva')]
+  const save = (uid, cid, members, amount = 700, name = 'Test gift') => one(uid, `select save_member_collection($1, $2, $3, 1000, $4, $5)`, [cid, name, amount, members, HO])
+  const pay = (uid, members, amount = null) => one(uid, `select record_member_payments($1, $2, current_date, 'cash', $3)`, [cid, members, amount])
+  const balance = async () => Number(await one(T, `select finance_summary('2020-01-01', '2100-01-01') ->> 'cash_balance'`))
+  await rejects(save(X, null, [a]), /Permission denied/); await rejects(save(T, null, []), /Choose who/); await rejects(save(T, null, [a], 0), /amount/); await rejects(save(T, null, [a, riva]), /members of this property/)
+  const cid = await save(T, null, [a, b])
+  await rejects(save(T, null, [a], 700, 'test GIFT'), /already a collection/)
+  const fund = async () => (await one(T, `select member_funds()`)).find((x) => x.id === cid)
+  const owes = async () => Object.fromEntries((await fund()).people.map((p) => [p.name, p.due - p.paid]))
+  assert.deepEqual(await owes(), { 'Fund One': 700, 'Fund Two': 700 })
+  await save(T, cid, [a, b, c], 800); await save(T, cid, [a, b, c])
+  const before = await balance()
+  await rejects(pay(X, [a]), /Permission denied/); await rejects(pay(T, [riva]), /not in this collection/); await rejects(pay(T, [a, b], 100), /one person/); await rejects(pay(T, [a], 701), /owes Rs. 700/)
+  const inc = await pay(T, [a, b])                                                          // two people, one entry
+  assert.equal(Number((await db.query(`select amount from income_transactions where txn_no = $1`, [inc])).rows[0].amount), 1400)
+  await pay(T, [c], 300)
+  assert.deepEqual(await owes(), { 'Fund One': 0, 'Fund Three': 400, 'Fund Two': 0 })
+  assert.ok(Math.abs(await balance() - before - 1700) < 0.001)
+  await rejects(pay(T, [a]), /already paid/)
+  await rejects(save(T, cid, [b, c]), /Already paid, so they cannot be taken off: Fund One/)
+  await save(T, cid, [a, b, c], 900)                                                        // people who paid keep their amount
+  assert.deepEqual((await fund()).people.map((p) => p.due), [700, 700, 700])
+  await pay(T, [c])
+  assert.deepEqual(await owes(), { 'Fund One': 0, 'Fund Three': 0, 'Fund Two': 0 })
+  assert.ok(!(await one(R, `select member_funds()`).catch(() => [])).some((x) => x.id === cid))   // another property does not see it
+  await rejects(as(X, `select member_funds()`), /Permission denied/)
+  await rejects(as(null, `select member_funds()`), /permission denied/i)
+  await rejects(as(T, `select * from member_collection_payments`), /permission denied/i)
+})
+
 console.log(`\n${passed} passed${process.exitCode ? ', some FAILED' : ''}`)

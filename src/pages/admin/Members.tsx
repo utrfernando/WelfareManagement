@@ -9,6 +9,7 @@ import { exportExcel, exportPdf, readExcel } from '@/lib/export'
 import { Avatar, Button, Card, DataTable, Dialog, Dropdown, Field, Input, Notice, PageHeader, Select, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger, Textarea, type Column } from '@/components/ui'
 import { errMsg, fmtDate } from '@/lib/utils'
 import { PropertyBadge, PropertyField } from '@/components/Property'
+import { FundStatus, MemberFunds, useMemberFunds } from '@/components/memberFunds'
 
 export type Member = {
   id: string; member_no: string; full_name: string; employee_id: string | null; department: string | null; email: string | null
@@ -25,6 +26,7 @@ export default function Members() {
   const q = useQuery({ queryKey: ['members'], queryFn: async () => unwrap(await supabase.from('welfare_members').select('*').order('full_name')) as Member[] })
   const departments = useMemo(() => [...new Set((q.data ?? []).filter((m) => !viewProperty || m.property_id === viewProperty).map((m) => m.department).filter(Boolean))].sort() as string[], [q.data, viewProperty])
   const rows = (q.data ?? []).filter((m) => (!viewProperty || m.property_id === viewProperty) && (!status || m.status === status) && (!dept || m.department === dept))
+  const { funds, isError: noFunds } = useMemberFunds()
   const toggle = useAction((m: Member) => rpc('upsert_member', { p_id: m.id, p_data: { ...m, status: m.status === 'active' ? 'inactive' : 'active' } }),
     { success: 'Membership updated', invalidate: [['members']] })
 
@@ -35,6 +37,7 @@ export default function Members() {
     { key: 'dept', header: 'Department', sortValue: (m) => m.department, cell: (m) => m.department ?? '—', hideOnMobile: true },
     { key: 'contact', header: 'Contact', cell: (m) => <div className="text-xs"><p>{m.email ?? '—'}</p><p className="text-stone-500">{m.contact_number}</p></div>, hideOnMobile: true },
     { key: 'since', header: 'Membership', sortValue: (m) => m.membership_start, cell: (m) => <span className="text-xs">{fmtDate(m.membership_start)} → {m.membership_end ? fmtDate(m.membership_end) : 'ongoing'}</span>, hideOnMobile: true },
+    ...(funds.length ? [{ key: 'fund', header: 'Outstanding', cell: (m: Member) => <FundStatus funds={funds} memberId={m.id} /> }] : []),
     { key: 'status', header: 'Status', cell: (m) => <StatusBadge status={m.status} /> },
     { key: 'act', header: '', className: 'text-right', cell: (m) => can('members', 'edit') && (
       <Dropdown trigger={<Button size="icon" variant="ghost" aria-label="Actions"><MoreHorizontal /></Button>} items={[
@@ -62,7 +65,8 @@ export default function Members() {
           {can('members', 'create') && <Button onClick={() => setEditing('new')}><Plus />Add member</Button>}
         </>} />
       <Tabs defaultValue="directory">
-        {can('members', 'approve') && <TabsList><TabsTrigger value="directory">Directory</TabsTrigger><TabsTrigger value="verify">Store member verification</TabsTrigger></TabsList>}
+        {(can('members', 'approve') || !noFunds) && <TabsList className="print:hidden"><TabsTrigger value="directory">Directory</TabsTrigger>{!noFunds && <TabsTrigger value="funds">Collections</TabsTrigger>}
+          {can('members', 'approve') && <TabsTrigger value="verify">Store member verification</TabsTrigger>}</TabsList>}
         <TabsContent value="directory">
           <Card>
             <DataTable rows={rows} columns={cols} loading={q.isLoading} error={q.error} onRetry={q.refetch} rowKey={(m) => m.id}
@@ -73,6 +77,7 @@ export default function Members() {
               </>} />
           </Card>
         </TabsContent>
+        <TabsContent value="funds"><MemberFunds members={q.data ?? []} /></TabsContent>
         <TabsContent value="verify"><VerifyCustomers members={q.data ?? []} /></TabsContent>
       </Tabs>
       {editing && <MemberDialog member={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
